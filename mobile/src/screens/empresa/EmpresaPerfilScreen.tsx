@@ -24,6 +24,8 @@ import { cerrarSesion } from '../../utils/cerrarSesion';
 import { soloNombre, textoLibre, sinEspacios, validarCargo } from '../../utils/validaciones';
 import TelefonoInput from '../../components/TelefonoInput';
 
+import { normalizarSitioWeb } from '../../utils/validarAltaEmpresa';
+import { errorTexto } from '../../utils/validarTexto';
 const GREEN = '#449D3A';
 
 export default function EmpresaPerfilScreen({ navigation }: any) {
@@ -299,6 +301,9 @@ export default function EmpresaPerfilScreen({ navigation }: any) {
     if (empSavingRef.current) return;
     const errNom = validarNombreEmpresa(empNombre);
     if (errNom) { setEmpError(errNom); return; }
+    if (normalizarSitioWeb(empSitioWeb) === false) { setEmpError('El sitio web no es válido (ej: https://miempresa.com).'); return; }
+    const errDesc = errorTexto(empDescripcion, 'La descripción', { min: 10, max: 1000, minLetras: 5, obligatorio: false });
+    if (errDesc) { setEmpError(errDesc); return; }
     empSavingRef.current = true;
     setEmpError(''); setEmpSaving(true);
     try {

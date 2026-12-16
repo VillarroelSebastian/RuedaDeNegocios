@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Plus, Pencil, Trash2, Calendar, Clock, MapPin, X, Radio } from 'lucide-react';
 import { useModal } from '@/components/ui/Modal';
+import { validarActividad } from '@/lib/validarContenido';
 import CronogramaVivo from '@/components/CronogramaVivo';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3334';
@@ -93,6 +94,8 @@ function ActividadesCRUD({ embedded = false }: { embedded?: boolean }) {
       showError('Campos requeridos', 'Completa nombre, descripción, sala, capacidad, fecha y horario.');
       return;
     }
+    const errAct = validarActividad(form);
+    if (errAct) { showError('Revisa los datos', errAct); return; }
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
@@ -231,7 +234,7 @@ function ActividadesCRUD({ embedded = false }: { embedded?: boolean }) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="col-span-2">
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Nombre del evento *</label>
-                  <input value={form.nombreActividad} onChange={(e) => set('nombreActividad', e.target.value)}
+                  <input maxLength={150} value={form.nombreActividad} onChange={(e) => set('nombreActividad', e.target.value)}
                     className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
                 </div>
                 <div>
@@ -250,17 +253,17 @@ function ActividadesCRUD({ embedded = false }: { embedded?: boolean }) {
                 </div>
                 <div className="col-span-2">
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Descripción *</label>
-                  <textarea value={form.descripcionActividad} onChange={(e) => set('descripcionActividad', e.target.value)}
+                  <textarea maxLength={450} value={form.descripcionActividad} onChange={(e) => set('descripcionActividad', e.target.value)}
                     rows={2} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A] resize-none" />
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Sala / Espacio *</label>
-                  <input value={form.nombreSalaEspacio} onChange={(e) => set('nombreSalaEspacio', e.target.value)}
+                  <input maxLength={155} value={form.nombreSalaEspacio} onChange={(e) => set('nombreSalaEspacio', e.target.value)}
                     className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Capacidad (personas) *</label>
-                  <input type="number" value={form.capacidadPersonasSala} onChange={(e) => set('capacidadPersonasSala', e.target.value)}
+                  <input type="number" min={1} max={10000} value={form.capacidadPersonasSala} onChange={(e) => set('capacidadPersonasSala', e.target.value.replace(/\D/g, '').slice(0, 5))}
                     className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
                 </div>
                 <div>
@@ -282,13 +285,13 @@ function ActividadesCRUD({ embedded = false }: { embedded?: boolean }) {
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Expositor</label>
-                  <input value={form.nombreCompletoPilaExpositor} onChange={(e) => set('nombreCompletoPilaExpositor', e.target.value)}
+                  <input maxLength={200} value={form.nombreCompletoPilaExpositor} onChange={(e) => set('nombreCompletoPilaExpositor', e.target.value)}
                     placeholder="Nombre completo del expositor"
                     className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Organización del expositor</label>
-                  <input value={form.organizacionDelExpositor} onChange={(e) => set('organizacionDelExpositor', e.target.value)}
+                  <input maxLength={150} value={form.organizacionDelExpositor} onChange={(e) => set('organizacionDelExpositor', e.target.value)}
                     className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
                 </div>
                 <div>

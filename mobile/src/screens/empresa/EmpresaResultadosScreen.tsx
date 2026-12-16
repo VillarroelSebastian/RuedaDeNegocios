@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useRef } from 'react';
+import { validarObservacionResultado } from '../../utils/validarContenido';
 import {
   View, Text, FlatList, TouchableOpacity, TextInput,
   ActivityIndicator, RefreshControl, StyleSheet, Modal, ScrollView,
@@ -102,6 +103,8 @@ export default function EmpresaResultadosScreen({ route }: any) {
     if (savingRef.current) return;
     savingRef.current = true;
     if (calificacion === 0) { setSaveError('Selecciona una calificación de 1 a 5 estrellas.'); savingRef.current = false; return; }
+    const errObs = validarObservacionResultado(observacion);
+    if (errObs) { setSaveError(errObs); savingRef.current = false; return; }
     setSaveError('');
     setSaving(true);
     try {
@@ -305,6 +308,7 @@ export default function EmpresaResultadosScreen({ route }: any) {
                     multiline
                     numberOfLines={4}
                     value={observacion}
+                    maxLength={505}
                     onChangeText={setObservacion}
                     textAlignVertical="top"
                   />

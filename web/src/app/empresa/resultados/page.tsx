@@ -1,4 +1,5 @@
 "use client";
+import { validarObservacionResultado } from "@/lib/validarContenido";
 
 import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -116,6 +117,8 @@ function ResultadosContent() {
     if (!formulario.reunionId) { setErrForm("Selecciona una reunión."); return; }
     if (formulario.calificacion === 0) { setErrForm("Selecciona una calificación (1-5 estrellas)."); return; }
     if (!formulario.rango) { setErrForm("Selecciona el rango de acuerdo comercial."); return; }
+    const errObs = validarObservacionResultado(formulario.observaciones);
+    if (errObs) { setErrForm(errObs); return; }
 
     guardandoRef.current = true;
     setGuardando(true);
@@ -302,6 +305,7 @@ function ResultadosContent() {
                 </div>
                 <textarea
                   value={formulario.observaciones}
+                  maxLength={505}
                   onChange={(e) => setFormulario((f) => ({ ...f, observaciones: e.target.value }))}
                   rows={3}
                   placeholder="O escribe una observación propia..."

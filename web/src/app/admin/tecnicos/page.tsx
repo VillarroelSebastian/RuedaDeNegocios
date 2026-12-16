@@ -242,7 +242,7 @@ export default function TecnicosPage() {
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Nombres *</label>
-                  <input value={form.nombres} onChange={(e) => set('nombres', soloNombre(e.target.value))} maxLength={105}
+                  <input value={form.nombres} onChange={(e) => set('nombres', soloNombre(e.target.value))} maxLength={65}
                     className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
                 </div>
                 <div>

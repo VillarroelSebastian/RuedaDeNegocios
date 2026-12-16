@@ -4,6 +4,7 @@ import {
   ActivityIndicator, RefreshControl, Modal, KeyboardAvoidingView, Platform,
 } from 'react-native';
 import { useModal } from '../../components/AppModal';
+import { validarActividad } from '../../utils/validarContenido';
 import { Plus, Clock, X, Radio } from 'lucide-react-native';
 import { API_URL } from '../../utils/userStore';
 import CronogramaVivo from '../../components/CronogramaVivo';
@@ -85,6 +86,8 @@ export default function ActividadesScreen({ mostrarCronograma = true }: { mostra
       showEnForm({ type: 'warning', title: 'Campos requeridos', message: 'Completa nombre, descripción, sala, capacidad, fecha y horario.' });
       return;
     }
+    const errAct = validarActividad(form);
+    if (errAct) { showEnForm({ type: 'warning', title: 'Revisa los datos', message: errAct }); return; }
     guardandoRef.current = true;
     setSaving(true);
     try {
@@ -221,17 +224,18 @@ export default function ActividadesScreen({ mostrarCronograma = true }: { mostra
             </View>
             <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
               {[
-                { label: 'Nombre *', key: 'nombreActividad', placeholder: 'Nombre del evento' },
-                { label: 'Sala / Espacio *', key: 'nombreSalaEspacio', placeholder: 'Auditorio Principal' },
-                { label: 'Capacidad *', key: 'capacidadPersonasSala', placeholder: '50', keyboardType: 'numeric' },
-                { label: 'Expositor', key: 'nombreCompletoPilaExpositor', placeholder: 'Nombre completo' },
-                { label: 'Link de transmisión', key: 'linkReunionVirtual', placeholder: 'https://...' },
-              ].map(({ label, key, placeholder, keyboardType }: any) => (
+                { label: 'Nombre *', key: 'nombreActividad', placeholder: 'Nombre del evento', max: 150 },
+                { label: 'Sala / Espacio *', key: 'nombreSalaEspacio', placeholder: 'Auditorio Principal', max: 155 },
+                { label: 'Capacidad *', key: 'capacidadPersonasSala', placeholder: '50', keyboardType: 'numeric', max: 5 },
+                { label: 'Expositor', key: 'nombreCompletoPilaExpositor', placeholder: 'Nombre completo', max: 200 },
+                { label: 'Link de transmisión', key: 'linkReunionVirtual', placeholder: 'https://...', max: 500 },
+              ].map(({ label, key, placeholder, keyboardType, max }: any) => (
                 <View key={key} className="mb-3">
                   <Text className="text-sm font-semibold text-gray-700 mb-1">{label}</Text>
                   <TextInput
                     value={(form as any)[key]}
-                    onChangeText={(v) => set(key, v)}
+                    onChangeText={(v) => set(key, keyboardType === 'numeric' ? v.replace(/\D/g, '') : v)}
+                    maxLength={max}
                     placeholder={placeholder}
                     keyboardType={keyboardType || 'default'}
                     placeholderTextColor="#9ca3af"
@@ -258,6 +262,7 @@ export default function ActividadesScreen({ mostrarCronograma = true }: { mostra
                 <TextInput
                   value={form.descripcionActividad}
                   onChangeText={(v) => set('descripcionActividad', v)}
+                  maxLength={450}
                   multiline numberOfLines={3} textAlignVertical="top"
                   className="border border-gray-200 rounded-xl px-3 py-2.5 text-sm"
                   placeholderTextColor="#9ca3af"

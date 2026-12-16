@@ -12,7 +12,8 @@ import { randomBytes, createHmac, randomInt, createHash } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { MensajeriaService } from './mensajeria/mensajeria.service.js';
 import { errorCargo, limpiarCargo } from './common/validar-cargo.js';
-import { errorNombrePersona, errorCorreo, errorTelefono } from './common/validar-persona.js';
+import { errorNombrePersona, errorCorreo, errorTelefono, errorNombreEmpresa } from './common/validar-persona.js';
+import { errorTexto, errorEntero, errorUrl, minutosHora } from './common/validar-texto.js';
 
 function createMailTransporter() {
   return nodemailer.createTransport({
@@ -100,10 +101,31 @@ function normalizarTelefono(valor: unknown): string {
   return String(valor ?? '').replace(/\D/g, '');
 }
 
+/** Lanza 400 con el primer error de la lista (los null se ignoran). */
+function exigir(...errores: (string | null | undefined)[]) {
+  const e = errores.find(Boolean);
+  if (e) throw new BadRequestException(e);
+}
+
+/** Datos personales de un miembro del equipo (técnico / administrador). */
+function validarPersonaStaff(body: any, conCorreo = true) {
+  exigir(
+    errorNombrePersona(body.nombres, 'El nombre'),
+    errorNombrePersona(body.apellidoPaterno, 'El apellido paterno'),
+    errorNombrePersona(body.apellidoMaterno, 'El apellido materno', false),
+    conCorreo ? errorCorreo(body.correo) : null,
+    errorTelefono(body.telefono),
+  );
+}
+
 function validarPasswordSegura(valor: unknown): string {
   const password = String(valor ?? '');
   if (password.length < 6)
     throw new BadRequestException('La contraseña debe tener al menos 6 caracteres.');
+  if (password.length > 64)
+    throw new BadRequestException('La contraseña no puede superar 64 caracteres.');
+  if (/\s/.test(password))
+    throw new BadRequestException('La contraseña no puede contener espacios.');
   return password;
 }
 
@@ -3083,16 +3105,37 @@ export class AppController implements OnModuleInit {
   @Put('admin/empresas/:id')
   async updateEmpresa(@Param('id') id: string, @Body() body: any) {
     try {
+      const actual = await this.prisma.empresa.findUnique({ where: { id: Number(id) } });
+      if (!actual) throw new BadRequestException('Empresa no encontrada');
+      const correoNuevo = normalizarCorreo(body.correoCorporativo ?? actual.correoCorporativo);
+      exigir(
+        errorNombreEmpresa(body.nombre ?? actual.nombre),
+        errorTexto(body.rubro ?? actual.rubro, 'El rubro', { min: 3, max: 55 }),
+        errorTexto(body.descripcion, 'La descripción', { min: 10, max: 1000, minLetras: 5, obligatorio: false }),
+        errorTelefono(body.telefonoWhatsapp ?? actual.telefonoWhatsapp),
+        errorCorreo(correoNuevo, 'El correo corporativo'),
+      );
+      const sitio = body.sitioWeb === undefined ? actual.sitioWeb : normalizarSitioWeb(body.sitioWeb);
+      if (sitio === false) throw new BadRequestException('El sitio web no es válido.');
+      if (correoNuevo !== normalizarCorreo(actual.correoCorporativo)) {
+        const otraEmpresa = await this.prisma.empresa.findFirst({
+          where: { id: { not: actual.id }, estaActivo: 1, correoCorporativo: { equals: correoNuevo, mode: 'insensitive' } }, select: { id: true },
+        });
+        const usuario = await this.prisma.usuario.findFirst({
+          where: { estaActivo: 1, correo: { equals: correoNuevo, mode: 'insensitive' } }, select: { id: true },
+        });
+        if (otraEmpresa || usuario) throw new BadRequestException('Ese correo ya lo usa otra empresa o una persona registrada. El correo corporativo debe ser único.');
+      }
       return await this.prisma.empresa.update({
         where: { id: Number(id) },
         data: {
-          nombre: body.nombre,
-          rubro: body.rubro,
-          sitioWeb: body.sitioWeb || null,
-          descripcion: body.descripcion || null,
-          telefonoWhatsapp: body.telefonoWhatsapp,
-          correoCorporativo: body.correoCorporativo,
-          urlFotoPerfil: body.urlFotoPerfil || null,
+          nombre: String(body.nombre ?? actual.nombre).trim().replace(/\s+/g, ' '),
+          rubro: String(body.rubro ?? actual.rubro).trim(),
+          sitioWeb: sitio || null,
+          descripcion: body.descripcion === undefined ? actual.descripcion : (String(body.descripcion ?? '').trim() || null),
+          telefonoWhatsapp: String(body.telefonoWhatsapp ?? actual.telefonoWhatsapp).trim(),
+          correoCorporativo: correoNuevo,
+          urlFotoPerfil: body.urlFotoPerfil === undefined ? actual.urlFotoPerfil : (body.urlFotoPerfil || null),
         },
       });
     } catch (error) {
@@ -3204,6 +3247,12 @@ export class AppController implements OnModuleInit {
   ) {
     const correo = normalizarCorreo(body.correo);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) throw new BadRequestException('El correo no es válido');
+    exigir(errorCorreo(correo));
+    // Un correo por registro: no puede ser el correo corporativo de una empresa.
+    const esCorporativo = await this.prisma.empresa.findFirst({
+      where: { estaActivo: 1, correoCorporativo: { equals: correo, mode: 'insensitive' } }, select: { nombre: true },
+    });
+    if (esCorporativo) throw new BadRequestException(`Ese correo es el correo corporativo de ${esCorporativo.nombre}. Cada persona necesita su propio correo.`);
     const usuario = await this.prisma.usuario.findFirst({
       where: { id: Number(usuarioId), estaActivo: 1, empresa_usuario: { some: { estaActivo: 1 } } },
       select: { id: true },
@@ -3512,6 +3561,7 @@ export class AppController implements OnModuleInit {
   @Put('admin/pagos/:id/observar')
   async observarPago(@Param('id') id: string, @Body() body: { observacion: string }) {
     if (!body.observacion?.trim()) throw new BadRequestException('La observación es requerida');
+    exigir(errorTexto(body.observacion, 'La observación', { min: 5, max: 500, minLetras: 3 }));
 
     const ee: any = await this.prisma.empresaevento.update({
       where: { id: Number(id) },
@@ -3575,6 +3625,7 @@ export class AppController implements OnModuleInit {
   @Put('admin/pagos/:id/rechazar')
   async rechazarPago(@Param('id') id: string, @Body() body: { motivo: string }) {
     if (!body.motivo?.trim()) throw new BadRequestException('El motivo de rechazo es requerido');
+    exigir(errorTexto(body.motivo, 'El motivo de rechazo', { min: 5, max: 500, minLetras: 3 }));
 
     const ee: any = await this.prisma.empresaevento.update({
       where: { id: Number(id) },
@@ -3694,6 +3745,23 @@ export class AppController implements OnModuleInit {
     });
   }
 
+  private validarCamposActividad(body: any) {
+    exigir(
+      errorTexto(body.nombreActividad, 'El nombre de la actividad', { min: 3, max: 150 }),
+      errorTexto(body.descripcionActividad, 'La descripción', { min: 10, max: 450, minLetras: 5 }),
+      errorTexto(body.nombreSalaEspacio, 'La sala o espacio', { min: 2, max: 155, minLetras: 1 }),
+      errorEntero(body.capacidadPersonasSala, 'La capacidad de la sala', 1, 10000),
+      errorTexto(body.tipoActividad, 'El tipo de actividad', { min: 3, max: 45 }),
+      errorTexto(body.nombreCompletoPilaExpositor, 'El expositor', { min: 3, max: 200, obligatorio: false }),
+      errorTexto(body.organizacionDelExpositor, 'La organización del expositor', { min: 2, max: 150, obligatorio: false }),
+    );
+    const ini = minutosHora(body.horaInicioActividad);
+    const fin = minutosHora(body.horaFinActividad);
+    if (ini == null || fin == null) throw new BadRequestException('La hora de inicio y de fin deben tener el formato HH:MM.');
+    if (fin <= ini) throw new BadRequestException('La hora de fin debe ser posterior a la hora de inicio.');
+    if (fin - ini < 10) throw new BadRequestException('La actividad debe durar al menos 10 minutos.');
+  }
+
   @Post('admin/actividades')
   async createActividad(@Body() body: any) {
     try {
@@ -3706,6 +3774,7 @@ export class AppController implements OnModuleInit {
           !body.fechaActividad || !body.horaInicioActividad || !body.horaFinActividad)
         throw new BadRequestException('Nombre, descripción, sala, capacidad, fecha y horario son obligatorios');
       this.validarFechaActividad(evento, body.fechaActividad);
+      this.validarCamposActividad(body);
 
       // La hora de una actividad es "de reloj de pared", no un instante: las
       // 14:00 son las 14:00 del programa. Construirla con el constructor local
@@ -3754,6 +3823,7 @@ export class AppController implements OnModuleInit {
           !body.fechaActividad || !body.horaInicioActividad || !body.horaFinActividad)
         throw new BadRequestException('Nombre, descripción, sala, capacidad, fecha y horario son obligatorios');
       this.validarFechaActividad(evento, body.fechaActividad);
+      this.validarCamposActividad(body);
       // Misma razón que al crear: hora de pared, independiente del servidor.
       const parseTime = (t: string) => {
         const [h, m] = t.split(':');
@@ -3838,11 +3908,22 @@ export class AppController implements OnModuleInit {
     return { estadoPublicacion: estado, fechaHoraPublicacion: new Date() };
   }
 
+  private validarCamposNoticia(body: any) {
+    exigir(
+      errorTexto(body.tituloNoticia, 'El título', { min: 5, max: 105, minLetras: 3 }),
+      errorTexto(body.contenidoNoticia, 'El contenido', { min: 10, max: 500, minLetras: 5 }),
+      errorUrl(body.urlImagenNoticia, 'La imagen'),
+    );
+    if (body.tipoNoticia && !['COMUNICADO', 'NOTICIA', 'ANUNCIO', 'ALERTA', 'EVENTO', 'ACTUALIZACIÓN'].includes(String(body.tipoNoticia).toUpperCase()))
+      throw new BadRequestException('El tipo debe ser Comunicado, Noticia, Anuncio o Alerta.');
+  }
+
   @Post('admin/noticias')
   async createNoticia(@Body() body: any) {
     try {
       const eventoId = body.evento_id ? Number(body.evento_id) : await this.getPrincipalEventoId();
       if (!eventoId) throw new BadRequestException('No hay evento principal configurado');
+      this.validarCamposNoticia(body);
       const publicacion = this.datosPublicacionNoticia(body);
 
       const noticia = await this.prisma.noticia.create({
@@ -3870,6 +3951,8 @@ export class AppController implements OnModuleInit {
   async updateNoticia(@Param('id') id: string, @Body() body: any) {
     try {
       const antes = await this.prisma.noticia.findUnique({ where: { id: Number(id) }, select: { estadoPublicacion: true } });
+      if (!antes) throw new BadRequestException('La publicación no existe');
+      this.validarCamposNoticia(body);
       const publicacion = this.datosPublicacionNoticia(body);
       const noticia = await this.prisma.noticia.update({
         where: { id: Number(id) },
@@ -4317,6 +4400,8 @@ export class AppController implements OnModuleInit {
 
   @Put('admin/mesas/:id')
   async updateMesa(@Param('id') id: string, @Body() body: any) {
+    if (body.capacidadPersonas !== undefined && body.capacidadPersonas !== null && body.capacidadPersonas !== '')
+      exigir(errorEntero(body.capacidadPersonas, 'La capacidad de la mesa', 1, 50));
     return await this.prisma.mesa.update({
       where: { id: Number(id) },
       data: {
@@ -4576,6 +4661,7 @@ export class AppController implements OnModuleInit {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo))
         throw new BadRequestException('El correo no es valido');
       if (telefono.length < 7) throw new BadRequestException('El telefono no es valido');
+      validarPersonaStaff(body);
       await this.validarCorreoDisponibleParaTecnico(correo);
       const usuarios = await this.prisma.usuario.findMany({ where: { estaActivo: 1 }, select: { telefono: true } });
       if (usuarios.some((u) => normalizarTelefono(u.telefono) === telefono))
@@ -4598,9 +4684,9 @@ export class AppController implements OnModuleInit {
         orderBy: { fechaCreacion: 'desc' },
       });
       const dataTecnico = {
-          nombres: body.nombres,
-          apellidoPaterno: body.apellidoPaterno,
-          apellidoMaterno: body.apellidoMaterno || null,
+          nombres: String(body.nombres).trim().replace(/\s+/g, ' '),
+          apellidoPaterno: String(body.apellidoPaterno).trim().replace(/\s+/g, ' '),
+          apellidoMaterno: String(body.apellidoMaterno ?? '').trim().replace(/\s+/g, ' ') || null,
           correo,
           contrasenia: hashed,
           telefono: String(body.telefono).trim(),
@@ -4656,13 +4742,15 @@ export class AppController implements OnModuleInit {
       const telefono = normalizarTelefono(body.telefono);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) throw new BadRequestException('El correo no es valido');
       if (telefono.length < 7) throw new BadRequestException('El telefono no es valido');
+      validarPersonaStaff(body);
+      if (body.contrasenia) validarPasswordSegura(body.contrasenia);
       await this.validarCorreoDisponibleParaTecnico(correo, tecnicoId);
       const otros = await this.prisma.usuario.findMany({ where: { id: { not: tecnicoId }, estaActivo: 1 }, select: { telefono: true } });
       if (otros.some((u) => normalizarTelefono(u.telefono) === telefono)) throw new BadRequestException('Ya existe un usuario con ese telefono');
       const data: any = {
-        nombres: body.nombres,
-        apellidoPaterno: body.apellidoPaterno,
-        apellidoMaterno: body.apellidoMaterno || null,
+        nombres: String(body.nombres).trim().replace(/\s+/g, ' '),
+        apellidoPaterno: String(body.apellidoPaterno).trim().replace(/\s+/g, ' '),
+        apellidoMaterno: String(body.apellidoMaterno ?? '').trim().replace(/\s+/g, ' ') || null,
         correo,
         telefono: String(body.telefono).trim(),
         urlFotoPerfil: body.urlFotoPerfil || undefined,
@@ -4788,6 +4876,14 @@ export class AppController implements OnModuleInit {
       const apellidoPaterno = String(body.apellidoPaterno ?? actual.apellidoPaterno ?? '').trim();
       if (!nombres || !apellidoPaterno)
         throw new BadRequestException('Nombres y apellido paterno son obligatorios');
+      exigir(
+        errorCorreo(correo),
+        errorNombrePersona(nombres, 'El nombre'),
+        errorNombrePersona(apellidoPaterno, 'El apellido paterno'),
+        body.apellidoMaterno !== undefined ? errorNombrePersona(body.apellidoMaterno, 'El apellido materno', false) : null,
+        body.telefono !== undefined && String(body.telefono ?? '').trim() ? errorTelefono(body.telefono) : null,
+      );
+      if (body.nuevaContrasenia) validarPasswordSegura(body.nuevaContrasenia);
       const data: any = {
         nombres,
         apellidoPaterno,
@@ -5900,6 +5996,7 @@ export class AppController implements OnModuleInit {
   @Post('tecnico/reuniones/:id/mensaje')
   async sendTecnicoMensaje(@Param('id') id: string, @Body() body: { empresa: string; mensaje: string }, @Req() req: any) {
     if (!body.mensaje?.trim()) throw new BadRequestException('El mensaje no puede estar vacío');
+    exigir(errorTexto(body.mensaje, 'El mensaje', { max: 1000, minLetras: 0 }));
     const evento = await this.getPrincipalEvento();
     if (!evento) throw new BadRequestException('No hay un evento activo');
     const reunion = await this.prisma.reunion.findFirst({
@@ -7782,6 +7879,7 @@ export class AppController implements OnModuleInit {
     const { eeId, euId, receptorEeId, contenido } = body;
     if (!eeId || !euId || receptorEeId == null || !Number.isInteger(Number(receptorEeId)) || Number(receptorEeId) < 0 || !contenido?.trim())
       throw new BadRequestException('eeId, euId, receptorEeId y contenido son requeridos');
+    exigir(errorTexto(contenido, 'El mensaje', { max: 1000, minLetras: 0 }));
     if (Number(eeId) === Number(receptorEeId))
       throw new BadRequestException('No puedes enviarte mensajes a tu propia empresa');
     if (req?.user) await this.mensajeria.contexto(req.user, 'empresa', Number(eeId), Number(receptorEeId));
@@ -8037,6 +8135,7 @@ export class AppController implements OnModuleInit {
     const { receptorEeId, contenido } = body;
     if (!usuarioId || !receptorEeId || !contenido?.trim())
       throw new BadRequestException('usuarioId, receptorEeId y contenido son requeridos');
+    exigir(errorTexto(contenido, 'El mensaje', { max: 1000, minLetras: 0 }));
     const usuario = await this.prisma.usuario.findUnique({
       where: { id: Number(usuarioId) },
       select: { nombres: true, apellidoPaterno: true, apellidoMaterno: true, rolEvento: true },
@@ -8104,6 +8203,7 @@ export class AppController implements OnModuleInit {
     const { contenido } = body;
     if (!usuarioId || !contenido?.trim())
       throw new BadRequestException('usuarioId y contenido son requeridos');
+    exigir(errorTexto(contenido, 'El mensaje', { max: 1000, minLetras: 0 }));
     const usuario = await this.prisma.usuario.findUnique({
       where: { id: Number(usuarioId) },
       select: { nombres: true, apellidoPaterno: true, rolEvento: true },
@@ -8220,6 +8320,7 @@ export class AppController implements OnModuleInit {
     const yo = Number(req.user.sub);
     const receptorId = Number(body.receptorId);
     if (!receptorId || !body.contenido?.trim()) throw new BadRequestException('receptorId y contenido son requeridos');
+    exigir(errorTexto(body.contenido, 'El mensaje', { max: 1000, minLetras: 0 }));
     if (receptorId === yo) throw new BadRequestException('No puedes escribirte a ti mismo.');
     const eventoId = await this.getPrincipalEventoId();
     if (!eventoId) throw new BadRequestException('No hay un evento activo');
@@ -8794,6 +8895,7 @@ export class AppController implements OnModuleInit {
     const tipoNormalizado = String(tipo).toUpperCase();
     if (!['PRESENCIAL', 'VIRTUAL'].includes(tipoNormalizado))
       throw new BadRequestException('El tipo de reunión debe ser PRESENCIAL o VIRTUAL');
+    exigir(errorTexto(mensaje, 'El mensaje para la empresa', { min: 3, max: 505, minLetras: 2, obligatorio: false }));
     // El enlace virtual se asigna luego desde el panel técnico.
     const enlaceNormalizado = null;
     const eventoId = await this.getPrincipalEventoId();
@@ -8988,6 +9090,7 @@ export class AppController implements OnModuleInit {
     const { eeId, tipo, inicio, fin, mesaId, mensaje } = body;
     if (!eeId || !tipo || !inicio || !fin)
       throw new BadRequestException('eeId, tipo, inicio y fin son requeridos');
+    exigir(errorTexto(mensaje, 'El mensaje para la empresa', { min: 3, max: 505, minLetras: 2, obligatorio: false }));
     const sol = await this.prisma.solicitudreunion.findFirst({
       where: { id: Number(id), estaActivo: 1, estadoSolicitud: 'PENDIENTE' },
     });
@@ -9235,6 +9338,7 @@ export class AppController implements OnModuleInit {
     if (!sol) throw new BadRequestException('Solicitud no encontrada o ya en estado final');
     if (sol.empresaEventorReceptora_id !== Number(body.eeId))
       throw new BadRequestException('Solo la empresa receptora puede rechazar esta solicitud');
+    exigir(errorTexto(body.motivo, 'El motivo', { min: 5, max: 505, minLetras: 3, obligatorio: false }));
 
     await this.prisma.$transaction([
       this.prisma.solicitudreunion.update({
@@ -9931,6 +10035,10 @@ export class AppController implements OnModuleInit {
     // el usuario veía un error genérico 500.
     if (!Number.isInteger(Number(calificacion)) || Number(calificacion) < 1 || Number(calificacion) > 5)
       throw new BadRequestException('La calificación debe ser un número entero entre 1 y 5.');
+    exigir(
+      errorTexto(rango, 'El rango de acuerdo', { min: 1, max: 45, minLetras: 0 }),
+      errorTexto(observaciones, 'La observación', { min: 5, max: 505, minLetras: 3, obligatorio: false }),
+    );
 
     // Verificar que la reunión existe y la empresa participa
     const reunion = await this.prisma.reunion.findFirst({
@@ -10655,9 +10763,10 @@ export class AppController implements OnModuleInit {
       where: { id: Number(id), tipoPago: 'ADICIONAL' },
     });
     if (!comp) throw new BadRequestException('Comprobante no encontrado');
+    exigir(errorTexto(body.motivo, 'El motivo de rechazo', { min: 5, max: 500, minLetras: 3, obligatorio: false }));
     await this.prisma.empresaeventocomprobantes.update({
       where: { id: Number(id) },
-      data: { estadoPago: 'RECHAZADO', observacion: body.motivo ?? null },
+      data: { estadoPago: 'RECHAZADO', observacion: body.motivo?.trim() || null },
     });
     await this.notificar((comp as any).empresaEvento_id, 'pago-adicional:rechazado', 'Pago adicional rechazado',
       `Tu pago adicional fue rechazado.${body.motivo ? ' Motivo: ' + body.motivo : ''}`);
@@ -10666,7 +10775,7 @@ export class AppController implements OnModuleInit {
 
   @Put('admin/pagos-adicionales/:id/observar')
   async observarPagoAdicional(@Param('id') id: string, @Body() body: { observacion: string }) {
-    if (!body.observacion) throw new BadRequestException('observacion requerida');
+    exigir(errorTexto(body.observacion, 'La observación', { min: 5, max: 500, minLetras: 3 }));
     await this.prisma.empresaeventocomprobantes.update({
       where: { id: Number(id) },
       data: { estadoPago: 'OBSERVADO', observacion: body.observacion },
@@ -10769,9 +10878,10 @@ export class AppController implements OnModuleInit {
       where: { id: Number(id), tipoPago: 'MEJORA' },
     });
     if (!comp) throw new BadRequestException('Comprobante no encontrado');
+    exigir(errorTexto(body.motivo, 'El motivo de rechazo', { min: 5, max: 500, minLetras: 3, obligatorio: false }));
     await this.prisma.empresaeventocomprobantes.update({
       where: { id: Number(id) },
-      data: { estadoPago: 'RECHAZADO', observacion: body.motivo ?? null },
+      data: { estadoPago: 'RECHAZADO', observacion: body.motivo?.trim() || null },
     });
     await this.notificar(comp.empresaEvento_id, 'mejora-paquete:rechazada', 'Mejora de paquete rechazada',
       `Tu solicitud de mejora de paquete fue rechazada.${body.motivo ? ' Motivo: ' + body.motivo : ''}`);
@@ -10780,7 +10890,7 @@ export class AppController implements OnModuleInit {
 
   @Put('admin/pagos-mejora/:id/observar')
   async observarMejoraPaquete(@Param('id') id: string, @Body() body: { observacion: string }) {
-    if (!body.observacion) throw new BadRequestException('observacion requerida');
+    exigir(errorTexto(body.observacion, 'La observación', { min: 5, max: 500, minLetras: 3 }));
     await this.prisma.empresaeventocomprobantes.update({
       where: { id: Number(id) },
       data: { estadoPago: 'OBSERVADO', observacion: body.observacion },
@@ -10817,6 +10927,11 @@ export class AppController implements OnModuleInit {
     });
     if (!eu) throw new BadRequestException('Registro no encontrado');
     if (eu.esResponsable !== 1) throw new BadRequestException('Solo el encargado puede editar la ficha comercial de la empresa');
+    exigir(
+      errorTexto(body.oferta, 'La oferta', { min: 10, max: 500, minLetras: 5, obligatorio: false }),
+      errorTexto(body.demanda, 'La demanda', { min: 10, max: 500, minLetras: 5, obligatorio: false }),
+      errorTexto(body.interesesBusqueda, 'Los intereses de búsqueda', { min: 3, max: 600, minLetras: 3, obligatorio: false }),
+    );
     return this.prisma.empresa.update({
       where: { id: eu.empresa_id },
       data: {
@@ -10905,13 +11020,23 @@ export class AppController implements OnModuleInit {
       nombre = body.nombre.trim();
       if (!nombre) throw new BadRequestException('El nombre de la empresa es obligatorio.');
       if (nombre.length < 3 || nombre.length > 55) throw new BadRequestException('El nombre debe tener entre 3 y 55 caracteres.');
+      exigir(errorNombreEmpresa(nombre));
+      nombre = nombre.replace(/\s+/g, ' ');
     }
+    let sitioWeb: string | null | undefined;
+    if (body.sitioWeb !== undefined) {
+      const s = normalizarSitioWeb(body.sitioWeb);
+      if (s === false) throw new BadRequestException('El sitio web no es válido (ej: https://miempresa.com).');
+      sitioWeb = s || null;
+    }
+    if (body.descripcion !== undefined)
+      exigir(errorTexto(body.descripcion, 'La descripción', { min: 10, max: 1000, minLetras: 5, obligatorio: false }));
     return this.prisma.empresa.update({
       where: { id: eu.empresa_id },
       data: {
         ...(nombre !== undefined && { nombre }),
-        ...(body.sitioWeb !== undefined && { sitioWeb: body.sitioWeb.trim().slice(0, 255) || null }),
-        ...(body.descripcion !== undefined && { descripcion: body.descripcion.trim().slice(0, 1000) || null }),
+        ...(sitioWeb !== undefined && { sitioWeb }),
+        ...(body.descripcion !== undefined && { descripcion: body.descripcion.trim() || null }),
         creado_modificado_fecha: new Date(),
       },
       select: { id: true, nombre: true, sitioWeb: true, descripcion: true },

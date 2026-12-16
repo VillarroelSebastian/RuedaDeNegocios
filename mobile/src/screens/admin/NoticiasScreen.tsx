@@ -8,6 +8,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { permisoGaleria } from '../../utils/permisosMedia';
 import { API_URL, userStore } from '../../utils/userStore';
 import { useModal } from '../../components/AppModal';
+import { validarNoticia } from '../../utils/validarContenido';
 import ImagenLightbox from '../../components/ImagenLightbox';
 import FechaHoraInput from '../../components/FechaHoraInput';
 
@@ -83,6 +84,8 @@ export default function NoticiasScreen() {
       show({ type: 'warning', title: 'Requerido', message: 'Ingresa título y contenido.' });
       return;
     }
+    const errNot = validarNoticia(form);
+    if (errNot) { show({ type: 'warning', title: 'Revisa los datos', message: errNot }); return; }
     let estadoPublicacion: 'BORRADOR' | 'PROGRAMADA' | 'PUBLICADO';
     let fechaHoraPublicacion: string | undefined;
     if (estadoDeseado === 'BORRADOR') {
@@ -227,14 +230,14 @@ export default function NoticiasScreen() {
             <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets showsVerticalScrollIndicator={false}>
               <View className="mb-3">
                 <Text className="text-sm font-semibold text-gray-700 mb-1">Título *</Text>
-                <TextInput value={form.tituloNoticia} onChangeText={(v) => set('tituloNoticia', v)}
+                <TextInput maxLength={105} value={form.tituloNoticia} onChangeText={(v) => set('tituloNoticia', v)}
                   placeholder="Bienvenidos a la Rueda de Negocios 2024"
                   placeholderTextColor="#9ca3af"
                   className="border border-gray-200 rounded-xl px-3 py-2.5 text-sm" />
               </View>
               <View className="mb-3">
                 <Text className="text-sm font-semibold text-gray-700 mb-1">Contenido *</Text>
-                <TextInput value={form.contenidoNoticia} onChangeText={(v) => set('contenidoNoticia', v)}
+                <TextInput maxLength={500} value={form.contenidoNoticia} onChangeText={(v) => set('contenidoNoticia', v)}
                   multiline numberOfLines={4} textAlignVertical="top"
                   placeholder="Escribe el mensaje aquí..."
                   placeholderTextColor="#9ca3af"

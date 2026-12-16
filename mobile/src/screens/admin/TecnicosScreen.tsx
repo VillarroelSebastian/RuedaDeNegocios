@@ -266,6 +266,7 @@ export default function TecnicosScreen() {
                       value={(form as any)[key]}
                       onChangeText={(v) => set(key, key === 'correo' ? sinEspacios(v).toLowerCase() : key.startsWith('nombre') || key.startsWith('apellido') ? soloNombre(v) : v)}
                       keyboardType={keyboardType || 'default'}
+                      maxLength={key === 'correo' ? 105 : key.startsWith('nombre') || key.startsWith('apellido') ? 65 : 45}
                       editable={key !== 'correo' || !editId}
                       placeholderTextColor="#9ca3af"
                       autoCapitalize={key === 'correo' ? 'none' : 'words'}

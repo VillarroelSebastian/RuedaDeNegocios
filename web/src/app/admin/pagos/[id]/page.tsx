@@ -6,6 +6,7 @@ import { useModal } from '@/components/ui/Modal';
 import FichaEmpresaModal from '@/components/admin/FichaEmpresaModal';
 import Link from 'next/link';
 
+import { validarMotivo } from '@/lib/validarContenido';
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3334';
 
 export default function PagoDetailPage() {
@@ -54,6 +55,7 @@ export default function PagoDetailPage() {
   };
 
   const handleObservar = async () => {
+    { const errM = validarMotivo(observacion, 'La observación'); if (errM && observacion.trim()) { showError('Revisa el texto', errM); return; } }
     if (!observacion.trim()) {
       showError('Campo requerido', 'Escribe una observación antes de solicitar nueva evidencia.');
       return;
@@ -79,6 +81,7 @@ export default function PagoDetailPage() {
   };
 
   const handleRechazar = () => {
+    { const errM = validarMotivo(motivo, 'El motivo'); if (errM && motivo.trim()) { showError('Revisa el texto', errM); return; } }
     if (!motivo.trim()) {
       showError('Campo requerido', 'Escribe el motivo de rechazo antes de continuar.');
       return;
@@ -297,7 +300,7 @@ export default function PagoDetailPage() {
               <h2 className="font-bold text-gray-900">Solicitar nueva evidencia</h2>
             </div>
             <p className="text-sm text-gray-500 mb-3">Escribe una observación clara para que la empresa pueda corregir su comprobante.</p>
-            <textarea
+            <textarea maxLength={500}
               value={observacion}
               onChange={(e) => setObservacion(e.target.value)}
               rows={3}
@@ -313,7 +316,7 @@ export default function PagoDetailPage() {
               <h2 className="font-bold text-gray-900">Rechazar pago</h2>
             </div>
             <p className="text-sm text-gray-500 mb-3">Indica el motivo por el que se rechaza el comprobante. Se notificará al encargado por correo.</p>
-            <textarea
+            <textarea maxLength={500}
               value={motivo}
               onChange={(e) => setMotivo(e.target.value)}
               rows={3}

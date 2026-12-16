@@ -354,7 +354,7 @@ export default function TecnicoPerfilPage() {
                     <TelefonoInput value={form[key as keyof typeof form] as string} onChange={(v) => setF(key, v)}
                       className="border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
                   ) : (
-                    <input value={form[key as keyof typeof form]} onChange={(e) => setF(key, soloNombre(e.target.value))} maxLength={105}
+                    <input value={form[key as keyof typeof form]} onChange={(e) => setF(key, soloNombre(e.target.value))} maxLength={65}
                       className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
                   )}
                 </div>

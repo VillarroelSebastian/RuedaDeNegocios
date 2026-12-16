@@ -14,6 +14,8 @@ import EliminarCuenta from "@/components/EliminarCuenta";
 import TelefonoInput from "@/components/TelefonoInput";
 import { soloNombre, sinEspacios, textoLibre, validarCargo } from "@/lib/validaciones";
 
+import { normalizarSitioWeb } from '@/lib/validarAltaEmpresa';
+import { errorTexto } from '@/lib/validarTexto';
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3334";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -385,6 +387,9 @@ export default function EmpresaPerfilPage() {
     setErrEmpresa(null);
     const errNom = validarNombreEmpresa(formEmpresa.nombre);
     if (errNom) { setErrEmpresa(errNom); return; }
+    if (normalizarSitioWeb(formEmpresa.sitioWeb) === false) { setErrEmpresa('El sitio web no es válido (ej: https://miempresa.com).'); return; }
+    const errDesc = errorTexto(formEmpresa.descripcion, 'La descripción', { min: 10, max: 1000, minLetras: 5, obligatorio: false });
+    if (errDesc) { setErrEmpresa(errDesc); return; }
     guardandoEmpresaRef.current = true;
     setGuardandoEmpresa(true);
     try {

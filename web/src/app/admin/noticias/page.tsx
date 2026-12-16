@@ -3,6 +3,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Plus, Pencil, Trash2, X, Upload, Image as ImageIcon, Clock } from 'lucide-react';
 import ImagenLightbox from '@/components/ui/ImagenLightbox';
 import { useModal } from '@/components/ui/Modal';
+import { validarNoticia } from '@/lib/validarContenido';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3334';
 
@@ -95,6 +96,8 @@ export default function NoticiasPage() {
       showError('Campos requeridos', 'Completa el título y el contenido.');
       return;
     }
+    const errNot = validarNoticia(form);
+    if (errNot) { showError('Revisa los datos', errNot); return; }
     let estadoPublicacion: 'BORRADOR' | 'PROGRAMADA' | 'PUBLICADO';
     let fechaHoraPublicacion: string | undefined;
     if (estadoDeseado === 'BORRADOR') {
@@ -255,14 +258,14 @@ export default function NoticiasPage() {
             <div className="p-6 space-y-4">
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">Título *</label>
-                <input value={form.tituloNoticia} onChange={(e) => set('tituloNoticia', e.target.value)}
+                <input maxLength={105} value={form.tituloNoticia} onChange={(e) => set('tituloNoticia', e.target.value)}
                   placeholder="Ej: Bienvenidos a la Rueda de Negocios 2024"
                   className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A]" />
               </div>
 
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">Contenido del comunicado *</label>
-                <textarea value={form.contenidoNoticia} onChange={(e) => set('contenidoNoticia', e.target.value)}
+                <textarea maxLength={500} value={form.contenidoNoticia} onChange={(e) => set('contenidoNoticia', e.target.value)}
                   rows={5} placeholder="Escribe el mensaje detallado aquí..."
                   className="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-[#449D3A] resize-none" />
               </div>

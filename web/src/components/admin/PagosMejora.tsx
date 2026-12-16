@@ -5,6 +5,7 @@ import { Check, X, Eye, AlertCircle, CheckCircle2, RefreshCw, TrendingUp } from 
 import ImagenLightbox from "@/components/ui/ImagenLightbox";
 import { avisarPagosActualizados } from "@/hooks/usePagosPendientes";
 
+import { validarMotivo } from '@/lib/validarContenido';
 const esPdf = (url?: string) => !!url && url.toLowerCase().endsWith(".pdf");
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3334";
@@ -96,6 +97,7 @@ export default function PagosMejora({ embedded = false }: { embedded?: boolean }
 
   const observar = async () => {
     if (!modalObs || procesandoRef.current) return;
+    { const errM = validarMotivo(observacion, 'La observación'); if (errM && observacion.trim()) { setMensajeErr(errM); return; } }
     if (!observacion.trim()) { setMensajeErr("La observacion es requerida"); return; }
     procesandoRef.current = true;
     setProcesando(modalObs.id);
@@ -149,7 +151,7 @@ export default function PagosMejora({ embedded = false }: { embedded?: boolean }
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4">
             <h3 className="font-extrabold text-gray-900">Rechazar mejora de paquete</h3>
             <p className="text-sm text-gray-500">Indica el motivo del rechazo (opcional).</p>
-            <textarea value={motivoRechazo} onChange={(e) => setMotivoRechazo(e.target.value)}
+            <textarea maxLength={500} value={motivoRechazo} onChange={(e) => setMotivoRechazo(e.target.value)}
               rows={3} placeholder="Motivo del rechazo..."
               className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-300 resize-none" />
             <div className="flex gap-3">
@@ -163,7 +165,7 @@ export default function PagosMejora({ embedded = false }: { embedded?: boolean }
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-4">
             <h3 className="font-extrabold text-gray-900">Agregar observacion</h3>
-            <textarea value={observacion} onChange={(e) => setObservacion(e.target.value)}
+            <textarea maxLength={500} value={observacion} onChange={(e) => setObservacion(e.target.value)}
               rows={4} placeholder="Describe el motivo de la observacion..."
               className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#449D3A]/30 resize-none" />
             <div className="flex gap-3">

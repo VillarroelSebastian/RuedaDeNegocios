@@ -383,6 +383,7 @@ export default function TecnicoPerfilScreen({ navigation }: any) {
                 <TextInput
                   value={f.value}
                   onChangeText={(v) => f.set(soloNombre(v))}
+                  maxLength={65}
                   keyboardType={f.keyboard as any}
                   autoCapitalize="words"
                   style={{

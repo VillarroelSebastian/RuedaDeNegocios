@@ -611,7 +611,7 @@ function RechazarModal({ sol, eeId, onClose, onOk }: { sol: any; eeId: number; o
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 space-y-4">
         <h3 className="font-extrabold text-gray-900">Rechazar solicitud</h3>
         <p className="text-sm text-gray-500">De <span className="font-bold">{sol.solicitante?.nombre}</span></p>
-        <textarea value={motivo} onChange={(e) => setMotivo(e.target.value)} rows={3}
+        <textarea maxLength={500} value={motivo} onChange={(e) => setMotivo(e.target.value)} rows={3}
           placeholder="Motivo del rechazo (opcional)..."
           className="w-full border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-red-300 focus:border-red-400 resize-none" />
         {err && <p className="text-xs text-red-600">{err}</p>}

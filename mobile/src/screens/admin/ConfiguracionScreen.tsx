@@ -197,6 +197,7 @@ export default function ConfiguracionScreen({ navigation }: any) {
                   <TextInput
                     value={(form as any)[key]}
                     onChangeText={(v) => setF(key, key.startsWith('nombre') || key.startsWith('apellido') ? soloNombre(v) : v)}
+                    maxLength={key.startsWith('nombre') || key.startsWith('apellido') ? 65 : 45}
                     keyboardType={keyboardType || 'default'}
                     placeholderTextColor="#9ca3af"
                     className="border border-gray-200 rounded-xl px-4 py-3 text-sm"
@@ -206,7 +207,7 @@ export default function ConfiguracionScreen({ navigation }: any) {
             ))}
             <View className="mb-3">
               <Text className="text-sm font-semibold text-gray-700 mb-1.5">Correo electrónico</Text>
-              <TextInput value={form.correo} onChangeText={(v) => setF('correo', v)}
+              <TextInput value={form.correo} maxLength={105} onChangeText={(v) => setF('correo', v.replace(/\s/g, '').toLowerCase())}
                 keyboardType="email-address" autoCapitalize="none"
                 className="border border-gray-200 rounded-xl px-4 py-3 text-sm" />
             </View>

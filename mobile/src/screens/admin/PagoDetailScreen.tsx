@@ -10,6 +10,7 @@ import FichaEmpresaModal from '../../components/FichaEmpresaModal';
 import ImagenLightbox from '../../components/ImagenLightbox';
 import { abrirEnlace } from '../../utils/abrirEnlace';
 
+import { validarMotivo } from '../../utils/validarContenido';
 const GREEN = '#449D3A';
 
 export default function PagoDetailScreen({ route, navigation }: any) {
@@ -64,6 +65,7 @@ export default function PagoDetailScreen({ route, navigation }: any) {
   };
 
   const handleRechazar = () => {
+    { const errM = validarMotivo(observacion, 'La observación'); if (errM && observacion.trim()) { show({ type: 'warning', title: 'Revisa el texto', message: errM }); return; } }
     if (!observacion.trim()) {
       show({ type: 'warning', title: 'Motivo requerido', message: 'Escribe el motivo del rechazo en el campo de observación.' });
       return;
@@ -94,6 +96,7 @@ export default function PagoDetailScreen({ route, navigation }: any) {
   };
 
   const handleObservar = async () => {
+    { const errM = validarMotivo(observacion, 'La observación'); if (errM && observacion.trim()) { show({ type: 'warning', title: 'Revisa el texto', message: errM }); return; } }
     if (!observacion.trim()) {
       show({ type: 'warning', title: 'Requerido', message: 'Escribe una observación antes de continuar.' });
       return;
@@ -232,7 +235,7 @@ export default function PagoDetailScreen({ route, navigation }: any) {
         <View className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
           <Text className="font-bold text-gray-900 mb-1">Solicitar nueva evidencia</Text>
           <Text className="text-sm text-gray-500 mb-3">Escribe por qué necesitas que la empresa reenvíe su comprobante.</Text>
-          <TextInput
+          <TextInput maxLength={500}
             value={observacion}
             onChangeText={setObservacion}
             placeholder="Ej: El archivo es ilegible, por favor suba una imagen más clara..."
@@ -248,7 +251,7 @@ export default function PagoDetailScreen({ route, navigation }: any) {
         {puedeGestionar && (
           <View className="bg-white rounded-2xl border border-gray-100 p-4 mb-4">
             <Text className="text-sm font-bold text-gray-900 mb-1">Monto recibido (Bs)</Text>
-            <TextInput
+            <TextInput maxLength={500}
               value={montoRecibido}
               onChangeText={setMontoRecibido}
               keyboardType="decimal-pad"

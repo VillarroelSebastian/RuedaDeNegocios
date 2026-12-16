@@ -14,6 +14,7 @@ import { API_URL } from '../../utils/userStore';
 import { useModal } from '../../components/AppModal';
 import ImagenLightbox from '../../components/ImagenLightbox';
 
+import { validarMotivo } from '../../utils/validarContenido';
 const esPdf = (url?: string) => !!url && url.toLowerCase().endsWith('.pdf');
 
 const GREEN = '#449D3A';
@@ -112,6 +113,7 @@ export default function PagosAdicionalesScreen({ embedded = false, tipo = 'adici
 
   const handleObservar = async () => {
     if (!selected) return;
+    { const errM = validarMotivo(obs, 'La observación'); if (errM && obs.trim()) { show({ type: 'warning', title: 'Revisa el texto', message: errM }); return; } }
     if (!obs.trim()) {
       show({ type: 'warning', title: 'Requerido', message: 'Escribe una observación antes de continuar.' });
       return;
@@ -137,6 +139,7 @@ export default function PagosAdicionalesScreen({ embedded = false, tipo = 'adici
 
   const handleRechazar = () => {
     if (!selected) return;
+    { const errM = validarMotivo(obs, 'La observación'); if (errM && obs.trim()) { show({ type: 'warning', title: 'Revisa el texto', message: errM }); return; } }
     if (!obs.trim()) {
       show({ type: 'warning', title: 'Motivo requerido', message: 'Escribe el motivo del rechazo en el campo de observación.' });
       return;
@@ -342,7 +345,7 @@ export default function PagosAdicionalesScreen({ embedded = false, tipo = 'adici
                   {selected.estadoPago === 'PENDIENTE' && (
                     <View style={{ marginTop: 8 }}>
                       <Text style={s.modalInfoLabel}>Monto recibido (Bs):</Text>
-                      <TextInput
+                      <TextInput maxLength={500}
                         value={montoRecibido}
                         onChangeText={setMontoRecibido}
                         keyboardType="decimal-pad"
@@ -377,7 +380,7 @@ export default function PagosAdicionalesScreen({ embedded = false, tipo = 'adici
 
                 {/* Observación */}
                 <Text style={s.obsLabel}>Observación / motivo (opcional para aprobar, requerido para observar o rechazar)</Text>
-                <TextInput
+                <TextInput maxLength={500}
                   value={obs}
                   onChangeText={setObs}
                   multiline
