@@ -19,6 +19,20 @@ function createMailTransporter() {
   });
 }
 
+// Reglas compartidas del registro de empresas (mismas que web/móvil).
+const REGEX_TEXTO_REGISTRO = /^[a-zA-ZÀ-ÿñÑ0-9\s.,&\-'()/]+$/;
+const REGEX_NOMBRE_PERSONA = /^[a-zA-ZÀ-ÿñÑ\s'-]+$/;
+const REGEX_LUGAR = /^[a-zA-ZÀ-ÿñÑ\s.'-]+$/;
+// Sitio web opcional: vacío → null; sin esquema se antepone https://;
+// inválido → false.
+function normalizarSitioWeb(valor: any): string | null | false {
+  let t = String(valor ?? '').trim();
+  if (!t) return null;
+  if (!/^https?:\/\//i.test(t)) t = `https://${t}`;
+  if (t.length > 300 || !/^https?:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#]\S*)?$/i.test(t)) return false;
+  return t;
+}
+
 function generarCodigo(): string {
   return Math.floor(100000 + Math.random() * 900000).toString();
 }
@@ -1528,6 +1542,22 @@ export class AppController implements OnModuleInit {
     emp.oferta = emp.oferta ? String(emp.oferta).trim().slice(0, 500) : emp.oferta;
     emp.demanda = emp.demanda ? String(emp.demanda).trim().slice(0, 500) : emp.demanda;
     if (emp.interesesBusqueda) emp.interesesBusqueda = String(emp.interesesBusqueda).trim().slice(0, 600);
+    // Rubro, país, ciudad y sitio web (límites = columnas de la base).
+    emp.rubro = String(emp.rubro ?? '').replace(/\s+/g, ' ').trim();
+    if (emp.rubro.length < 2 || emp.rubro.length > 55 || !REGEX_TEXTO_REGISTRO.test(emp.rubro))
+      throw new BadRequestException('Selecciona un rubro válido para la empresa.');
+    emp.paisNombre = String(emp.paisNombre ?? '').replace(/\s+/g, ' ').trim();
+    emp.ciudadNombre = String(emp.ciudadNombre ?? '').replace(/\s+/g, ' ').trim();
+    if (emp.paisNombre.length < 2 || emp.paisNombre.length > 45 || !REGEX_LUGAR.test(emp.paisNombre))
+      throw new BadRequestException('El país de la empresa no es válido (solo letras, 2 a 45 caracteres).');
+    if (emp.ciudadNombre.length < 2 || emp.ciudadNombre.length > 45 || !REGEX_LUGAR.test(emp.ciudadNombre))
+      throw new BadRequestException('La ciudad de la empresa no es válida (solo letras, 2 a 45 caracteres).');
+    emp.sitioWeb = normalizarSitioWeb(emp.sitioWeb);
+    if (emp.sitioWeb === false)
+      throw new BadRequestException('El sitio web no es válido. Ejemplo: https://www.tuempresa.com');
+    const digitosEmpresa = normalizarTelefono(emp.telefonoWhatsapp).replace(/\D/g, '');
+    if (digitosEmpresa.length > 15)
+      throw new BadRequestException('El teléfono/WhatsApp de la empresa no puede tener más de 15 dígitos.');
     body.empresa = emp;
 
     // Verificar duplicado por correo corporativo
@@ -1567,10 +1597,32 @@ export class AppController implements OnModuleInit {
       throw new BadRequestException('Debes registrar al menos un participante.');
     const correosParticipantes = new Set<string>();
     const telefonosParticipantes = new Set<string>();
+    if (participantesEntrada.filter((p: any) => p?.esResponsable).length !== 1)
+      throw new BadRequestException('Debe haber exactamente un encargado entre los participantes.');
     for (let i = 0; i < participantesEntrada.length; i += 1) {
       const p = participantesEntrada[i];
+      const quien = `del participante ${i + 1}`;
+      // Nombres, apellidos y cargo con las mismas reglas que los formularios.
+      if (p?.nombres !== undefined || p?.apellidoPaterno !== undefined) {
+        const campos = [
+          ['nombres', 'Los nombres', true],
+          ['apellidoPaterno', 'El apellido paterno', true],
+          ['apellidoMaterno', 'El apellido materno', false],
+        ] as const;
+        for (const [campo, etiqueta, obligatorio] of campos) {
+          const valor = String(p?.[campo] ?? '').replace(/\s+/g, ' ').trim();
+          if (!valor && !obligatorio) continue;
+          if (valor.length < 2 || valor.length > 65 || !REGEX_NOMBRE_PERSONA.test(valor))
+            throw new BadRequestException(`Revisa ${etiqueta.toLowerCase()} ${quien}: solo letras, de 2 a 65 caracteres.`);
+        }
+      }
+      const cargo = String(p?.cargo ?? '').replace(/\s+/g, ' ').trim();
+      if (cargo.length < 2 || cargo.length > 55 || !REGEX_TEXTO_REGISTRO.test(cargo))
+        throw new BadRequestException(`El cargo ${quien} es obligatorio (2 a 55 caracteres, sin símbolos especiales).`);
       const correo = normalizarCorreo(p?.correo);
       const telefono = normalizarTelefono(p?.telefono);
+      if (telefono.replace(/\D/g, '').length > 15)
+        throw new BadRequestException(`El telefono ${quien} no puede tener más de 15 dígitos.`);
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo))
         throw new BadRequestException(`El correo del participante ${i + 1} no es valido.`);
       if (correosParticipantes.has(correo))
@@ -1641,6 +1693,8 @@ export class AppController implements OnModuleInit {
       });
       if (!p) throw new BadRequestException('El paquete seleccionado no está disponible.');
       paqueteElegido = p;
+      if (participantesEntrada.length > p.credencialesIncluidas)
+        throw new BadRequestException(`El paquete elegido incluye ${p.credencialesIncluidas} credencial(es) y se registraron ${participantesEntrada.length} personas.`);
     }
     // Un paquete FORO es una inscripción personal: como máximo una credencial,
     // aunque el paquete tenga configuradas más (defensivo, no debería pasar).
@@ -1668,8 +1722,8 @@ export class AppController implements OnModuleInit {
     const monto = costoBase + numExtra * evento.costoParticipanteExtra;
 
     // Resolve pais / ciudad from names (frontend sends paisNombre + ciudadNombre)
-    const paisNombre = (body.empresa.paisNombre || 'Bolivia').trim();
-    const ciudadNombre = (body.empresa.ciudadNombre || 'Trinidad').trim();
+    const paisNombre = body.empresa.paisNombre;
+    const ciudadNombre = body.empresa.ciudadNombre;
     let paisRec = await this.prisma.pais.findFirst({ where: { nombre: paisNombre } });
     if (!paisRec) paisRec = await this.prisma.pais.create({ data: { nombre: paisNombre } });
     let ciudadRec = await this.prisma.ciudad.findFirst({ where: { nombre: ciudadNombre, pais_id: paisRec.id } });
@@ -2085,7 +2139,7 @@ export class AppController implements OnModuleInit {
       if (!NOMBRE.test(nombres)) throw new BadRequestException(`Revisa los nombres de la persona ${i + 1} (solo letras, 2 a 105 caracteres).`);
       if (!NOMBRE.test(apellidoPaterno) || apellidoPaterno.length > 65) throw new BadRequestException(`Revisa el apellido paterno de la persona ${i + 1}.`);
       if (apellidoMaterno && (!NOMBRE.test(apellidoMaterno) || apellidoMaterno.length > 65)) throw new BadRequestException(`Revisa el apellido materno de la persona ${i + 1}.`);
-      if (cargo.length < 2 || cargo.length > 100) throw new BadRequestException(`Escribe el cargo de la persona ${i + 1}.`);
+      if (cargo.length < 2 || cargo.length > 55) throw new BadRequestException(`Escribe el cargo de la persona ${i + 1} (máximo 55 caracteres).`);
       return { nombres, apellidoPaterno, apellidoMaterno: apellidoMaterno || null, cargo,
         correo: normalizarCorreo(p?.correo), telefono: String(p?.telefono ?? '').trim(), esResponsable: Boolean(p?.esResponsable) };
     });
@@ -2100,7 +2154,7 @@ export class AppController implements OnModuleInit {
     // inscripción pendiente, el comprobante y envía el correo de seguimiento.
     return this.registroPublico({
       empresa: {
-        nombre: empresa.nombre, rubro: empresa.rubro, sitioWeb: empresa.sitioWeb, descripcion: empresa.descripcion,
+        nombre: empresa.nombre, rubro: empresa.rubro, sitioWeb: normalizarSitioWeb(empresa.sitioWeb) || null, descripcion: empresa.descripcion,
         telefonoWhatsapp: empresa.telefonoWhatsapp, correoCorporativo: empresa.correoCorporativo,
         oferta: empresa.oferta, demanda: empresa.demanda, interesesBusqueda: empresa.interesesBusqueda,
         paisNombre: empresa.ciudad?.pais?.nombre ?? 'Bolivia', ciudadNombre: empresa.ciudad?.nombre ?? 'Trinidad',

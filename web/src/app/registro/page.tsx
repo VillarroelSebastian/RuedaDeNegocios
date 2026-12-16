@@ -14,6 +14,7 @@ import { LIMITES, correoValido, validarNombreEmpresa, limpiarEspacios, validarNo
 import { dialDePais, validarTelefonoCompleto } from "@/lib/telefono";
 import TelefonoInput from "@/components/TelefonoInput";
 import { RUBROS, RUBROS_CON_OTRO, OTRO } from "@/lib/rubros";
+import { SOUTH_AMERICA } from "@/lib/paises";
 import ImagenLightbox from "@/components/ui/ImagenLightbox";
 import AvisoInscripcionCerrada, { estadoInscripcion } from "@/components/AvisoInscripcionCerrada";
 
@@ -27,18 +28,6 @@ const ETIQUETA_MESA: Record<string, string> = {
 
 // Los rubros viven en @/lib/rubros para no repetirlos en registro y perfil.
 
-const SOUTH_AMERICA: Record<string, string[]> = {
-  "Bolivia":   ["Trinidad","Beni","La Paz","Santa Cruz de la Sierra","Cochabamba","Sucre","Oruro","Potosí","Tarija","Cobija","Riberalta","Guayaramerín"],
-  "Argentina": ["Buenos Aires","Córdoba","Rosario","Mendoza","Tucumán","La Plata","Mar del Plata","Salta","Santa Fe","San Juan"],
-  "Brasil":    ["São Paulo","Río de Janeiro","Brasilia","Salvador","Fortaleza","Manaus","Curitiba","Recife","Porto Alegre","Belo Horizonte"],
-  "Chile":     ["Santiago","Valparaíso","Concepción","Antofagasta","Viña del Mar","Temuco","Rancagua","Talca"],
-  "Colombia":  ["Bogotá","Medellín","Cali","Barranquilla","Cartagena","Cúcuta","Bucaramanga","Pereira"],
-  "Ecuador":   ["Quito","Guayaquil","Cuenca","Manta","Ambato","Portoviejo","Machala"],
-  "Paraguay":  ["Asunción","Ciudad del Este","Encarnación","Luque","San Lorenzo"],
-  "Perú":      ["Lima","Arequipa","Trujillo","Cusco","Piura","Chiclayo","Iquitos"],
-  "Uruguay":   ["Montevideo","Salto","Paysandú","Las Piedras","Rivera"],
-  "Venezuela": ["Caracas","Maracaibo","Valencia","Barquisimeto","Maracay"],
-};
 
 /* ─── Modal ──────────────────────────────────────────────────── */
 function Modal({ open, type, title, message, onClose, onConfirm }: any) {
@@ -553,7 +542,7 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
                   {paisEsOtro && (
                     <input
                       value={empresa.paisOtro}
-                      maxLength={60}
+                      maxLength={45}
                       onChange={(e) => setEmpresa((f) => ({ ...f, paisOtro: e.target.value }))}
                       className={inputCls + " mt-2"}
                       placeholder="Escribe el nombre del país"
@@ -564,7 +553,7 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
                   {paisEsOtro ? (
                     <input
                       value={empresa.ciudadOtro}
-                      maxLength={60}
+                      maxLength={45}
                       onChange={(e) => setEmpresa((f) => ({ ...f, ciudadOtro: e.target.value }))}
                       className={inputCls}
                       placeholder="Escribe el nombre de la ciudad"
@@ -584,7 +573,7 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
                       {ciudadEsOtra && (
                         <input
                           value={empresa.ciudadOtro}
-                          maxLength={60}
+                          maxLength={45}
                           onChange={(e) => setEmpresa((f) => ({ ...f, ciudadOtro: e.target.value }))}
                           className={inputCls + " mt-2"}
                           placeholder="Escribe el nombre de la ciudad"
@@ -908,7 +897,7 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
                     className={inputCls} placeholder="Quispe (opcional)" />
                 </Field>
                 <Field label="Cargo" required>
-                  <input value={responsable.cargo} onChange={(e) => setResponsable((r) => ({ ...r, cargo: e.target.value }))}
+                  <input value={responsable.cargo} maxLength={55} onChange={(e) => setResponsable((r) => ({ ...r, cargo: textoLibre(e.target.value) }))}
                     className={inputCls} placeholder="Director Ejecutivo" />
                 </Field>
                 <Field label="Correo electrónico" required>
@@ -952,7 +941,7 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
                           className={inputCls} placeholder="Opcional" />
                       </Field>
                       <Field label="Cargo" required>
-                        <input value={p.cargo} onChange={(e) => setAdicionales((a) => a.map((x, j) => j === i ? { ...x, cargo: e.target.value } : x))}
+                        <input value={p.cargo} maxLength={55} onChange={(e) => setAdicionales((a) => a.map((x, j) => j === i ? { ...x, cargo: textoLibre(e.target.value) } : x))}
                           className={inputCls} placeholder="Ej: Gerente Comercial" />
                       </Field>
                       <Field label="Correo electrónico" required>
@@ -1288,7 +1277,7 @@ function RegistroForoPage({ onVolver }: { onVolver: () => void }) {
           <label className="block text-sm font-semibold text-gray-700 mb-1.5">Profesión / Ocupación</label>
           <div className="relative">
             <Briefcase className="absolute left-3.5 top-3.5 w-4 h-4 text-gray-400" />
-            <input value={profesion} onChange={(e) => setProfesion(textoLibre(e.target.value))} maxLength={100}
+            <input value={profesion} onChange={(e) => setProfesion(textoLibre(e.target.value))} maxLength={55}
               className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]"
               placeholder="Ej: Ingeniero comercial" />
           </div>

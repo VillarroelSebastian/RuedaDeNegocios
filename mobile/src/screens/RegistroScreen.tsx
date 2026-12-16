@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { API_URL } from '../utils/userStore';
 import { LIMITES, correoValido, validarNombreEmpresa, limpiarEspacios, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE } from '../utils/validaciones';
 import { dialDePais, validarTelefonoCompleto } from '../utils/telefono';
+import { SOUTH_AMERICA } from '../constants/paises';
 import TelefonoInput from '../components/TelefonoInput';
 import AvisoInscripcionCerrada, { estadoInscripcion } from '../components/AvisoInscripcionCerrada';
 import { Building2, User, Check, FileText, ChevronLeft, CheckCircle2, XCircle, AlertTriangle, HelpCircle, Map as MapIcon, QrCode, Paperclip } from 'lucide-react-native';
@@ -31,18 +32,6 @@ import { RUBROS, RUBROS_CON_OTRO, OTRO } from '../constants/rubros';
 import { abrirEnlace } from '../utils/abrirEnlace';
 import { URL_PRIVACIDAD } from '../components/CuentaLegal';
 
-const SOUTH_AMERICA: Record<string, string[]> = {
-  'Bolivia':   ['Trinidad','Beni','La Paz','Santa Cruz de la Sierra','Cochabamba','Sucre','Oruro','Potosí','Tarija','Cobija','Riberalta'],
-  'Argentina': ['Buenos Aires','Córdoba','Rosario','Mendoza','Tucumán','La Plata','Mar del Plata','Salta'],
-  'Brasil':    ['São Paulo','Río de Janeiro','Brasilia','Salvador','Fortaleza','Manaus','Curitiba','Recife'],
-  'Chile':     ['Santiago','Valparaíso','Concepción','Antofagasta','Viña del Mar','Temuco'],
-  'Colombia':  ['Bogotá','Medellín','Cali','Barranquilla','Cartagena','Bucaramanga'],
-  'Ecuador':   ['Quito','Guayaquil','Cuenca','Manta','Ambato'],
-  'Paraguay':  ['Asunción','Ciudad del Este','Encarnación','Luque'],
-  'Perú':      ['Lima','Arequipa','Trujillo','Cusco','Piura','Chiclayo'],
-  'Uruguay':   ['Montevideo','Salto','Paysandú','Rivera'],
-  'Venezuela': ['Caracas','Maracaibo','Valencia','Barquisimeto'],
-};
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 interface EventoPublico {
@@ -615,14 +604,14 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
                 </TouchableOpacity>
                 {paisEsOtro && (
                   <TextInput style={{ ...inp, marginTop: 8 }} value={paisOtro} onChangeText={setPaisOtro}
-                    maxLength={60} placeholder="Escribe el nombre del país" placeholderTextColor="#9ca3af" />
+                    maxLength={45} placeholder="Escribe el nombre del país" placeholderTextColor="#9ca3af" />
                 )}
               </Field>
 
               <Field label="Ciudad *">
                 {paisEsOtro ? (
                   <TextInput style={inp} value={ciudadOtro} onChangeText={setCiudadOtro}
-                    maxLength={60} placeholder="Escribe el nombre de la ciudad" placeholderTextColor="#9ca3af" />
+                    maxLength={45} placeholder="Escribe el nombre de la ciudad" placeholderTextColor="#9ca3af" />
                 ) : (
                   <>
                     <TouchableOpacity
@@ -634,7 +623,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
                     </TouchableOpacity>
                     {ciudadEsOtra && (
                       <TextInput style={{ ...inp, marginTop: 8 }} value={ciudadOtro} onChangeText={setCiudadOtro}
-                        maxLength={60} placeholder="Escribe el nombre de la ciudad" placeholderTextColor="#9ca3af" />
+                        maxLength={45} placeholder="Escribe el nombre de la ciudad" placeholderTextColor="#9ca3af" />
                     )}
                   </>
                 )}
@@ -819,7 +808,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
                         placeholderTextColor="#9ca3af"
                         keyboardType={field === 'correo' ? 'email-address' : 'default'}
                         autoCapitalize={field === 'correo' ? 'none' : 'words'}
-                        maxLength={field === 'correo' ? 105 : 65}
+                        maxLength={field === 'correo' ? 105 : field === 'cargo' ? 55 : 65}
                       />
                     )}
                   </Field>
@@ -848,7 +837,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
                           placeholderTextColor="#9ca3af"
                           keyboardType={field === 'correo' ? 'email-address' : 'default'}
                           autoCapitalize={field === 'correo' ? 'none' : 'words'}
-                          maxLength={field === 'correo' ? 105 : 65}
+                          maxLength={field === 'correo' ? 105 : field === 'cargo' ? 55 : 65}
                         />
                       )}
                     </Field>
@@ -1053,7 +1042,7 @@ function RegistroForoScreen({ navigation }: any) {
             <TelefonoInput value={telefono} onChange={setTelefono} />
           </Field>
           <Field label="Profesión / Ocupación">
-            <TextInput style={inp} value={profesion} onChangeText={(v) => setProfesion(textoLibre(v))} maxLength={100} placeholder="Ej: Ingeniero comercial" placeholderTextColor="#9ca3af" />
+            <TextInput style={inp} value={profesion} onChangeText={(v) => setProfesion(textoLibre(v))} maxLength={55} placeholder="Ej: Ingeniero comercial" placeholderTextColor="#9ca3af" />
           </Field>
           <Field label="Institución *">
             <TextInput style={inp} value={institucion} onChangeText={(v) => setInstitucion(textoLibre(v))} maxLength={105} placeholder="Empresa, universidad u organización" placeholderTextColor="#9ca3af" />

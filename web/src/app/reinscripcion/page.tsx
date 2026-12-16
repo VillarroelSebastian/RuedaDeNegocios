@@ -383,7 +383,7 @@ export default function ReinscripcionPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-gray-600 mb-1">Profesión / ocupación</label>
-                    <input value={profesion} onChange={(e) => setProfesion(textoLibre(e.target.value))} maxLength={100} className={input} />
+                    <input value={profesion} onChange={(e) => setProfesion(textoLibre(e.target.value))} maxLength={55} className={input} />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-gray-600 mb-1">Institución *</label>
@@ -535,7 +535,7 @@ function CamposPersona({ p, onCambio, correoFijo, sinCargo }: {
       {!sinCargo && (
         <div>
           <label className="block text-xs font-semibold text-gray-600 mb-1">Cargo *</label>
-          <input value={p.cargo} onChange={(e) => onCambio({ cargo: textoLibre(e.target.value) })} maxLength={100} className={input} />
+          <input value={p.cargo} onChange={(e) => onCambio({ cargo: textoLibre(e.target.value) })} maxLength={55} className={input} />
         </div>
       )}
       <div>

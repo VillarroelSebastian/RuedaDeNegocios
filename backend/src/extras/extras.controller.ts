@@ -996,7 +996,7 @@ export class ExtrasController implements OnModuleInit {
 
     const nombres = this.texto(body.nombres, 105, 'Nombres')!;
     const apellidoPaterno = this.texto(body.apellidoPaterno, 65, 'Apellidos')!;
-    const profesion = this.texto(body.profesion, 100, 'Profesión/ocupación', false);
+    const profesion = this.texto(body.profesion, 55, 'Profesión/ocupación', false);
     const institucion = this.texto(body.institucion, 105, 'Institución')!;
     const correo = String(body.correo ?? '').trim().toLowerCase();
     const telefono = String(body.telefono ?? '').trim();

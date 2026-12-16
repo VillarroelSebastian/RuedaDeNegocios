@@ -230,7 +230,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
       <TextInput value={p.apellidoMaterno} onChangeText={(t) => actualizar(p.clave, { apellidoMaterno: soloNombre(t) })} maxLength={65} style={inputStyle} />
       {!sinCargo && (<>
         <Etiqueta t="Cargo *" />
-        <TextInput value={p.cargo} onChangeText={(t) => actualizar(p.clave, { cargo: textoLibre(t) })} maxLength={100} style={inputStyle} />
+        <TextInput value={p.cargo} onChangeText={(t) => actualizar(p.clave, { cargo: textoLibre(t) })} maxLength={55} style={inputStyle} />
       </>)}
       <Etiqueta t="Correo *" />
       <TextInput value={correoFijo ?? p.correo} editable={!correoFijo && p.nueva} autoCapitalize="none" keyboardType="email-address" maxLength={105}
@@ -336,7 +336,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
                 <Text style={{ fontSize: 16, fontWeight: '800', color: '#111827' }}>Confirma tus datos</Text>
                 {personas[0] && renderCampos(personas[0], correo, true)}
                 <Etiqueta t="Profesión / ocupación" />
-                <TextInput value={profesion} onChangeText={(t) => setProfesion(textoLibre(t))} maxLength={100} style={inputStyle} />
+                <TextInput value={profesion} onChangeText={(t) => setProfesion(textoLibre(t))} maxLength={55} style={inputStyle} />
                 <Etiqueta t="Institución *" />
                 <TextInput value={institucion} onChangeText={(t) => setInstitucion(textoLibre(t))} maxLength={105} style={inputStyle} />
               </View>
