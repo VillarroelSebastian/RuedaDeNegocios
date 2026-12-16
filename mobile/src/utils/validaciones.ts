@@ -63,12 +63,17 @@ export function sinEspacios(v: string): string {
 // así se evitan entradas basura en credenciales y listados.
 const REGEX_NOMBRE_PERSONA = /^[a-zA-ZÀ-ÿñÑ\s'-]+$/;
 
-export function validarNombrePersona(valor: string, etiqueta = 'El nombre'): string | null {
-  const v = (valor || '').trim();
+export function validarNombrePersona(valor: string, etiqueta = 'El nombre', max = 65): string | null {
+  const v = (valor || '').replace(/\s+/g, ' ').trim();
   if (!v) return `${etiqueta} es obligatorio.`;
   if (v.length < 2) return `${etiqueta} debe tener al menos 2 caracteres.`;
-  if (v.length > 65) return `${etiqueta} no debe superar los 65 caracteres.`;
+  if (v.length > max) return `${etiqueta} no debe superar los ${max} caracteres.`;
   if (!REGEX_NOMBRE_PERSONA.test(v)) return `${etiqueta} solo puede contener letras, tildes, espacios, apóstrofo y guion.`;
+  // Mismas reglas que el backend (common/validar-persona.ts).
+  if (!/^[a-zA-ZÀ-ÿñÑ]/.test(v) || !/[a-zA-ZÀ-ÿñÑ]$/.test(v)) return `${etiqueta} debe empezar y terminar con una letra.`;
+  if ((v.match(/[a-zA-ZÀ-ÿñÑ]/g) || []).length < 2) return `${etiqueta} debe tener al menos 2 letras.`;
+  if (/(.)\1\1/i.test(v)) return `${etiqueta} no puede repetir la misma letra 3 veces seguidas.`;
+  if (/[\s'-]{2,}/.test(v)) return `${etiqueta} no puede tener signos o espacios seguidos.`;
   return null;
 }
 
@@ -107,7 +112,7 @@ export function validarCargo(valor: string, etiqueta = 'El cargo', obligatorio =
   if (v.length > max) return `${etiqueta} no puede superar ${max} caracteres.`;
   if (!REGEX_TEXTO_LIBRE.test(v)) return `${etiqueta} solo admite letras, números, espacios y . , - / ( ) &.`;
   if (!/^[a-zA-ZÀ-ÿñÑ]/.test(v)) return `${etiqueta} debe empezar con una letra.`;
-  if ((v.match(/[a-zA-ZÀ-ÿñÑ]/g) || []).length < 2) return `${etiqueta} debe tener al menos 2 letras (ej: Gerente).`;
+  if ((v.match(/[a-zA-ZÀ-ÿñÑ]/g) || []).length < 2) return `${etiqueta} debe tener al menos 2 letras.`;
   if (/(.)\1{3,}/i.test(v)) return `${etiqueta} no puede repetir el mismo carácter 4 veces seguidas.`;
   if (/([.,&\-'()/])\1/.test(v)) return `${etiqueta} no puede tener signos repetidos seguidos.`;
   return null;

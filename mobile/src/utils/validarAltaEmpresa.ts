@@ -86,6 +86,7 @@ export function validarAltaEmpresa(d: {
     const correo = p.correo.trim().toLowerCase();
     if (!correo) e[k("correo")] = `El correo ${quien} es obligatorio.`;
     else if (correo.length > L.correo || !correoValido(correo)) e[k("correo")] = `El correo ${quien} no es válido.`;
+    else if (correo === emp.correoCorporativo.trim().toLowerCase()) e[k("correo")] = "Es el mismo correo corporativo: cada persona necesita su propio correo.";
     else if (correos.has(correo)) e[k("correo")] = `Este correo ya está en el participante ${correos.get(correo)! + 1}.`;
     else correos.set(correo, i);
     const t = validarTelefonoCompleto(p.telefono, `El teléfono ${quien}`);

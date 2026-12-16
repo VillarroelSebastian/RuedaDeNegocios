@@ -134,6 +134,7 @@ model auspiciador {
   id                    Int                  @id @default(autoincrement())
   evento_id             Int
   nombreEmpresa         String               @db.VarChar(155)
+  correoCorporativo     String?              @db.VarChar(105)
   descripcion           String?              @db.VarChar(1000)
   tipoAporte            String               @db.VarChar(20) // DINERO | INSUMOS | AMBOS
   detalleAporte         String?              @db.VarChar(505)

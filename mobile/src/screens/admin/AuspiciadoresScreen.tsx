@@ -10,7 +10,7 @@ import TelefonoInput from '../../components/TelefonoInput';
 const GREEN = '#449D3A';
 type Persona = { nombreCompleto: string; cargo: string; correo: string; telefono: string; nombres: string; apellidoPaterno: string; apellidoMaterno: string };
 const personaVacia = (): Persona => ({ nombreCompleto: '', cargo: '', correo: '', telefono: '', nombres: '', apellidoPaterno: '', apellidoMaterno: '' });
-const formVacio = { nombreEmpresa: '', descripcion: '', tipoAporte: 'DINERO', montoAporte: '', detalleAporte: '', cantidadIngresos: 1 };
+const formVacio = { nombreEmpresa: '', correoCorporativo: '', descripcion: '', tipoAporte: 'DINERO', montoAporte: '', detalleAporte: '', cantidadIngresos: 1 };
 
 export default function AuspiciadoresScreen() {
   const { show, modal } = useModal();
@@ -44,7 +44,7 @@ export default function AuspiciadoresScreen() {
   const editar = (a: any) => {
     setEditId(a.id);
     setForm({
-      nombreEmpresa: a.nombreEmpresa, descripcion: a.descripcion || '', tipoAporte: a.tipoAporte,
+      nombreEmpresa: a.nombreEmpresa, correoCorporativo: a.correoCorporativo || '', descripcion: a.descripcion || '', tipoAporte: a.tipoAporte,
       montoAporte: a.montoAporte == null ? '' : String(a.montoAporte), detalleAporte: a.detalleAporte || '',
       cantidadIngresos: a.cantidadIngresos,
     });
@@ -79,7 +79,7 @@ export default function AuspiciadoresScreen() {
       }));
       const res = await fetch(editId ? `${API_URL}/admin/auspiciadores/${editId}` : `${API_URL}/admin/auspiciadores`, {
         method: editId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, montoAporte: form.montoAporte ? Number(form.montoAporte) : null, personas: personasEnvio }),
+        body: JSON.stringify({ ...form, nombreEmpresa: form.nombreEmpresa.replace(/\s+/g, ' ').trim(), correoCorporativo: form.correoCorporativo.trim().toLowerCase(), montoAporte: form.montoAporte ? Number(form.montoAporte.replace(',', '.')) : null, personas: personasEnvio }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.message || 'No se pudo guardar');
@@ -145,16 +145,18 @@ export default function AuspiciadoresScreen() {
     <Modal visible={visible} transparent animationType="fade" onRequestClose={() => { if (!saving) setVisible(false); }}><KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}><View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.4)", justifyContent: "center", alignItems: "center", padding: 16 }}><View style={{ width: "100%", maxWidth: 640, maxHeight: "90%", backgroundColor: "white", borderRadius: 20, padding: 16 }}>
       <View className="flex-row justify-between items-center mb-4"><Text className="text-lg font-extrabold">{editId ? 'Editar' : 'Nuevo'} auspiciador</Text><TouchableOpacity disabled={saving} onPress={() => setVisible(false)}><X color="#6b7280" size={22}/></TouchableOpacity></View>
       <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-        {[['Empresa *','nombreEmpresa'],['Descripción *','descripcion']].map(([label,key]) => <View key={key} className="mb-3"><Text className="text-xs font-bold text-gray-700 mb-1">{label}</Text><TextInput maxLength={key === "descripcion" ? 1000 : 155} value={(form as any)[key]} onChangeText={(v) => setForm((f) => ({ ...f, [key]: v }))} multiline={key === 'descripcion'} className="border border-gray-200 rounded-xl px-3 py-2.5"/></View>)}
+        <View className="mb-3"><Text className="text-xs font-bold text-gray-700 mb-1">Empresa * <Text className="font-normal text-gray-400">({form.nombreEmpresa.length}/55)</Text></Text><TextInput maxLength={55} value={form.nombreEmpresa} onChangeText={(v) => setForm((f) => ({ ...f, nombreEmpresa: textoLibre(v) }))} className="border border-gray-200 rounded-xl px-3 py-2.5"/></View>
+        <View className="mb-3"><Text className="text-xs font-bold text-gray-700 mb-1">Correo corporativo *</Text><TextInput maxLength={105} value={form.correoCorporativo} onChangeText={(v) => setForm((f) => ({ ...f, correoCorporativo: sinEspacios(v).toLowerCase() }))} placeholder="contacto@empresa.com" keyboardType="email-address" autoCapitalize="none" className="border border-gray-200 rounded-xl px-3 py-2.5"/><Text className="text-[11px] text-gray-400 mt-1">Debe ser distinto del correo de cada persona.</Text></View>
+        <View className="mb-3"><Text className="text-xs font-bold text-gray-700 mb-1">Descripción * <Text className="font-normal text-gray-400">({form.descripcion.length}/1000)</Text></Text><TextInput maxLength={1000} value={form.descripcion} onChangeText={(v) => setForm((f) => ({ ...f, descripcion: v }))} multiline className="border border-gray-200 rounded-xl px-3 py-2.5"/></View>
         <Text className="text-xs font-bold text-gray-700 mb-2">Tipo de aporte *</Text><View className="flex-row gap-2 mb-3">{['DINERO','INSUMOS','AMBOS'].map((tipo) => <TouchableOpacity key={tipo} onPress={() => setForm((f) => ({ ...f, tipoAporte: tipo }))} style={{ backgroundColor: form.tipoAporte === tipo ? GREEN : '#f3f4f6' }} className="flex-1 py-2.5 rounded-xl items-center"><Text style={{ color: form.tipoAporte === tipo ? 'white' : '#6b7280', fontSize: 11, fontWeight: '700' }}>{tipo}</Text></TouchableOpacity>)}</View>
-        {form.tipoAporte !== 'INSUMOS' && <View className="mb-3"><Text className="text-xs font-bold mb-1">Monto (Bs.) *</Text><TextInput maxLength={11} value={form.montoAporte} onChangeText={(v) => setForm((f) => ({ ...f, montoAporte: v }))} keyboardType="numeric" className="border border-gray-200 rounded-xl px-3 py-2.5"/></View>}
+        {form.tipoAporte !== 'INSUMOS' && <View className="mb-3"><Text className="text-xs font-bold mb-1">Monto (Bs.) *</Text><TextInput maxLength={11} value={form.montoAporte} onChangeText={(v) => setForm((f) => ({ ...f, montoAporte: v.replace(/[^\d.,]/g, '') }))} keyboardType="decimal-pad" className="border border-gray-200 rounded-xl px-3 py-2.5"/></View>}
         {form.tipoAporte !== 'DINERO' && <View className="mb-3"><Text className="text-xs font-bold mb-1">Detalle de insumos *</Text><TextInput maxLength={505} value={form.detalleAporte} onChangeText={(v) => setForm((f) => ({ ...f, detalleAporte: v }))} className="border border-gray-200 rounded-xl px-3 py-2.5"/></View>}
         <View className="flex-row items-center justify-between my-3"><Text className="text-xs font-bold">Cantidad de credenciales *</Text><View className="flex-row items-center gap-4"><TouchableOpacity onPress={() => cambiarCantidad(form.cantidadIngresos - 1)}><Text className="text-2xl">−</Text></TouchableOpacity><Text className="text-lg font-extrabold">{form.cantidadIngresos}</Text><TouchableOpacity onPress={() => cambiarCantidad(form.cantidadIngresos + 1)}><Text className="text-2xl">+</Text></TouchableOpacity></View></View>
         {personas.map((p,i) => <View key={i} className="bg-gray-50 rounded-xl p-3 mb-2">
           <Text className="font-bold text-xs mb-2">Persona {i+1}</Text>
-          <TextInput maxLength={105} value={p.nombres} onChangeText={(v) => setPersona(i,'nombres',soloNombre(v))} placeholder="Nombres *" className="bg-white border border-gray-200 rounded-lg px-3 py-2 mb-2"/>
-          <TextInput maxLength={105} value={p.apellidoPaterno} onChangeText={(v) => setPersona(i,'apellidoPaterno',soloNombre(v))} placeholder="Apellido paterno *" className="bg-white border border-gray-200 rounded-lg px-3 py-2 mb-2"/>
-          <TextInput maxLength={105} value={p.apellidoMaterno} onChangeText={(v) => setPersona(i,'apellidoMaterno',soloNombre(v))} placeholder="Apellido materno" className="bg-white border border-gray-200 rounded-lg px-3 py-2 mb-2"/>
+          <TextInput maxLength={65} value={p.nombres} onChangeText={(v) => setPersona(i,'nombres',soloNombre(v))} placeholder="Nombres *" className="bg-white border border-gray-200 rounded-lg px-3 py-2 mb-2"/>
+          <TextInput maxLength={65} value={p.apellidoPaterno} onChangeText={(v) => setPersona(i,'apellidoPaterno',soloNombre(v))} placeholder="Apellido paterno *" className="bg-white border border-gray-200 rounded-lg px-3 py-2 mb-2"/>
+          <TextInput maxLength={65} value={p.apellidoMaterno} onChangeText={(v) => setPersona(i,'apellidoMaterno',soloNombre(v))} placeholder="Apellido materno" className="bg-white border border-gray-200 rounded-lg px-3 py-2 mb-2"/>
           <TextInput maxLength={105} value={p.cargo} onChangeText={(v) => setPersona(i,'cargo',textoLibre(v))} placeholder="Cargo *" className="bg-white border border-gray-200 rounded-lg px-3 py-2 mb-2"/>
           <TextInput maxLength={105} value={p.correo} onChangeText={(v) => setPersona(i,'correo',sinEspacios(v).toLowerCase())} placeholder="Correo para enviar credencial *" keyboardType="email-address" autoCapitalize="none" className="bg-white border border-gray-200 rounded-lg px-3 py-2 mb-2"/>
           <TelefonoInput value={p.telefono} onChange={(v) => setPersona(i,'telefono',v)} />

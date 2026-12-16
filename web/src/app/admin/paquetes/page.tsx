@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { Package, Plus, Pencil, Trash2, X, Check, Users, Building2, Upload, QrCode, Star } from "lucide-react";
+import { validarPaquete } from "@/lib/validarPaquete";
 import { useModal } from "@/components/ui/Modal";
 import ImagenLightbox from "@/components/ui/ImagenLightbox";
 import FlujoEmpresa from "@/components/admin/FlujoEmpresa";
@@ -162,13 +163,8 @@ export default function PaquetesPage() {
   };
 
   const guardar = async () => {
-    if (!form.nombre.trim()) return showError("Falta un dato", "Escribe el nombre del paquete.");
-    if (!(Number(form.costo) >= 0)) return showError("Falta un dato", "Indica el costo del paquete.");
-    if (!(Number(form.credencialesIncluidas) >= 1))
-      return showError("Falta un dato", "El paquete debe incluir al menos 1 credencial.");
-    if (Number(form.maxParticipantes) < Number(form.credencialesIncluidas))
-      return showError("Dato incoherente",
-        `El máximo de participantes no puede ser menor que las ${form.credencialesIncluidas} credenciales incluidas.`);
+    const errPaq = validarPaquete(form);
+    if (errPaq) return showError("Revisa el paquete", errPaq);
 
     if (guardandoRef.current) return;
     guardandoRef.current = true;
@@ -181,7 +177,7 @@ export default function PaquetesPage() {
         body: JSON.stringify({
           ...form,
           ...(eventoId ? { eventoId } : {}),
-          costo: Number(form.costo),
+          costo: Number(String(form.costo).replace(",", ".")),
           credencialesIncluidas: Number(form.credencialesIncluidas),
           maxParticipantes: Number(form.maxParticipantes),
           orden: Number(form.orden) || 0,
@@ -442,8 +438,8 @@ export default function PaquetesPage() {
                   <label className="block text-xs font-bold text-gray-700 mb-1.5">
                     Costo (Bs.) <span className="text-red-500">*</span>
                   </label>
-                  <input type="number" min={0} value={form.costo}
-                    onChange={(e) => setForm({ ...form, costo: e.target.value })}
+                  <input inputMode="decimal" maxLength={12} value={form.costo}
+                    onChange={(e) => setForm({ ...form, costo: e.target.value.replace(/[^\d.,]/g, "") })}
                     className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]"
                     placeholder="150" />
                 </div>
@@ -452,15 +448,15 @@ export default function PaquetesPage() {
                     <label className="block text-xs font-bold text-gray-700 mb-1.5">
                       Credenciales <span className="text-red-500">*</span>
                     </label>
-                    <input type="number" min={1} value={form.credencialesIncluidas}
-                      onChange={(e) => setForm({ ...form, credencialesIncluidas: e.target.value })}
+                    <input inputMode="numeric" maxLength={2} value={form.credencialesIncluidas}
+                      onChange={(e) => setForm({ ...form, credencialesIncluidas: e.target.value.replace(/\D/g, "") })}
                       className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]" />
                   </div>
                 )}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1.5">Orden</label>
-                  <input type="number" min={0} value={form.orden}
-                    onChange={(e) => setForm({ ...form, orden: e.target.value })}
+                  <input inputMode="numeric" maxLength={3} value={form.orden}
+                    onChange={(e) => setForm({ ...form, orden: e.target.value.replace(/\D/g, "") })}
                     className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]" />
                 </div>
               </div>
@@ -478,8 +474,8 @@ export default function PaquetesPage() {
                       <label className="block text-xs font-bold text-gray-700 mb-1.5">
                         Máx. de participantes <span className="text-red-500">*</span>
                       </label>
-                      <input type="number" min={1} value={form.maxParticipantes}
-                        onChange={(e) => setForm({ ...form, maxParticipantes: e.target.value })}
+                      <input inputMode="numeric" maxLength={3} value={form.maxParticipantes}
+                        onChange={(e) => setForm({ ...form, maxParticipantes: e.target.value.replace(/\D/g, "") })}
                         className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm bg-white focus:outline-none focus:border-[#449D3A]" />
                       <p className="text-[11px] text-gray-400 mt-1">
                         Tope duro de personas. Los que superen las {form.credencialesIncluidas || 0} incluidas pagan extra.
@@ -536,7 +532,7 @@ export default function PaquetesPage() {
 
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1.5">Contenido (un beneficio por línea)</label>
-                <textarea value={form.contenido} rows={6}
+                <textarea value={form.contenido} rows={6} maxLength={2000}
                   onChange={(e) => setForm({ ...form, contenido: e.target.value })}
                   className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm resize-none font-mono text-xs focus:outline-none focus:border-[#449D3A]"
                   placeholder={"Mesa de negocios\nParticipación en el Foro\nCertificado de participación"} />

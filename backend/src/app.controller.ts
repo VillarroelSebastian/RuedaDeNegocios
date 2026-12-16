@@ -12,6 +12,7 @@ import { randomBytes, createHmac, randomInt, createHash } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { MensajeriaService } from './mensajeria/mensajeria.service.js';
 import { errorCargo, limpiarCargo } from './common/validar-cargo.js';
+import { errorNombrePersona, errorCorreo, errorTelefono } from './common/validar-persona.js';
 
 function createMailTransporter() {
   return nodemailer.createTransport({
@@ -1548,8 +1549,8 @@ export class AppController implements OnModuleInit {
     if ((nombreLimpio.match(/[a-zA-ZÀ-ÿ]/g) || []).length < 2)
       throw new BadRequestException('El nombre de la empresa debe incluir al menos 2 letras.');
     const correoLimpio = normalizarCorreo(emp.correoCorporativo);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correoLimpio))
-      throw new BadRequestException('El correo corporativo no es válido.');
+    const errCorreoEmp = errorCorreo(correoLimpio, 'El correo corporativo');
+    if (errCorreoEmp) throw new BadRequestException(errCorreoEmp);
     // Normalizar campos de texto (recorte + tope de longitud según columnas).
     emp.nombre = nombreLimpio;
     emp.correoCorporativo = correoLimpio;
@@ -1626,11 +1627,15 @@ export class AppController implements OnModuleInit {
           ['apellidoMaterno', 'El apellido materno', false],
         ] as const;
         for (const [campo, etiqueta, obligatorio] of campos) {
-          const valor = String(p?.[campo] ?? '').replace(/\s+/g, ' ').trim();
-          if (!valor && !obligatorio) continue;
-          if (valor.length < 2 || valor.length > 65 || !REGEX_NOMBRE_PERSONA.test(valor))
-            throw new BadRequestException(`Revisa ${etiqueta.toLowerCase()} ${quien}: solo letras, de 2 a 65 caracteres.`);
+          const err = errorNombrePersona(p?.[campo], `${etiqueta} ${quien}`, obligatorio);
+          if (err) throw new BadRequestException(err);
         }
+      } else {
+        // Versiones anteriores de la app envían el nombre completo en un campo.
+        const completo = String(p?.nombreCompleto ?? '').replace(/\s+/g, ' ').trim();
+        const err = errorNombrePersona(completo, `El nombre completo ${quien}`, true, 130);
+        if (err) throw new BadRequestException(err);
+        if (completo.split(' ').length < 2) throw new BadRequestException(`Escribe nombre y apellido ${quien}.`);
       }
       const errCargo = errorCargo(p?.cargo, `El cargo ${quien}`);
       if (errCargo) throw new BadRequestException(errCargo);
@@ -1639,8 +1644,13 @@ export class AppController implements OnModuleInit {
       const telefono = normalizarTelefono(p?.telefono);
       if (telefono.replace(/\D/g, '').length > 15)
         throw new BadRequestException(`El telefono ${quien} no puede tener más de 15 dígitos.`);
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo))
-        throw new BadRequestException(`El correo del participante ${i + 1} no es valido.`);
+      const errCorreoP = errorCorreo(correo, `El correo ${quien}`);
+      if (errCorreoP) throw new BadRequestException(errCorreoP);
+      // Un correo por registro: el corporativo no puede repetirse en ninguna persona.
+      if (correo === normalizarCorreo(body.empresa?.correoCorporativo))
+        throw new BadRequestException(`El correo ${quien} es el mismo que el correo corporativo. Cada correo solo puede usarse una vez: usa un correo personal para cada participante.`);
+      const errTelP = errorTelefono(p?.telefono, `El teléfono ${quien}`);
+      if (errTelP) throw new BadRequestException(errTelP);
       if (correosParticipantes.has(correo))
         throw new BadRequestException(`El correo ${correo} esta repetido entre los participantes.`);
       if (telefono.length < 7)
@@ -1815,10 +1825,12 @@ export class AppController implements OnModuleInit {
         apellidoPaterno = (p.apellidoPaterno || '').trim() || 'Participante';
         apellidoMaterno = p.apellidoMaterno?.trim() || null;
       } else {
-        const partes = (p.nombreCompleto || '').trim().split(/\s+/);
-        nombres = partes.slice(0, 2).join(' ') || 'Sin nombre';
-        apellidoPaterno = partes[2] || partes[0] || 'Participante';
-        apellidoMaterno = partes.length > 3 ? partes.slice(3).join(' ') : null;
+        // 2 palabras: nombre + apellido; 3: nombre + 2 apellidos; 4+: 2 nombres + apellidos.
+        const partes = (p.nombreCompleto || '').trim().split(/\s+/).filter(Boolean);
+        const nNombres = partes.length >= 4 ? 2 : 1;
+        nombres = partes.slice(0, nNombres).join(' ') || 'Sin nombre';
+        apellidoPaterno = partes[nNombres] || 'Participante';
+        apellidoMaterno = partes.length > nNombres + 1 ? partes.slice(nNombres + 1).join(' ') : null;
       }
 
       // Normalizar email
@@ -2155,15 +2167,17 @@ export class AppController implements OnModuleInit {
       throw new BadRequestException(`El paquete elegido incluye ${paquete.credencialesIncluidas} credencial(es); registraste ${entrada.length} personas.`);
     if (entrada.filter((p: any) => p?.esResponsable).length !== 1)
       throw new BadRequestException('Marca exactamente a una persona como encargada de la empresa.');
-    const NOMBRE = /^[a-zA-ZÀ-ÿñÑ' .-]{2,105}$/;
     const participantes = entrada.map((p: any, i: number) => {
       const nombres = String(p?.nombres ?? '').replace(/\s+/g, ' ').trim();
       const apellidoPaterno = String(p?.apellidoPaterno ?? '').replace(/\s+/g, ' ').trim();
       const apellidoMaterno = String(p?.apellidoMaterno ?? '').replace(/\s+/g, ' ').trim();
       const cargo = String(p?.cargo ?? '').replace(/\s+/g, ' ').trim();
-      if (!NOMBRE.test(nombres)) throw new BadRequestException(`Revisa los nombres de la persona ${i + 1} (solo letras, 2 a 105 caracteres).`);
-      if (!NOMBRE.test(apellidoPaterno) || apellidoPaterno.length > 65) throw new BadRequestException(`Revisa el apellido paterno de la persona ${i + 1}.`);
-      if (apellidoMaterno && (!NOMBRE.test(apellidoMaterno) || apellidoMaterno.length > 65)) throw new BadRequestException(`Revisa el apellido materno de la persona ${i + 1}.`);
+      const errNom = errorNombrePersona(nombres, `Los nombres de la persona ${i + 1}`)
+        || errorNombrePersona(apellidoPaterno, `El apellido paterno de la persona ${i + 1}`)
+        || errorNombrePersona(apellidoMaterno, `El apellido materno de la persona ${i + 1}`, false)
+        || errorCorreo(p?.correo, `El correo de la persona ${i + 1}`)
+        || errorTelefono(p?.telefono, `El teléfono de la persona ${i + 1}`);
+      if (errNom) throw new BadRequestException(errNom);
       const errCargo = errorCargo(cargo, `El cargo de la persona ${i + 1}`);
       if (errCargo) throw new BadRequestException(errCargo);
       return { nombres, apellidoPaterno, apellidoMaterno: apellidoMaterno || null, cargo,
@@ -10131,8 +10145,11 @@ export class AppController implements OnModuleInit {
     if (!eeId || !euEncargadoId || !nombres?.trim() || !apellidoPaterno?.trim() || !body.correo?.trim() || !body.telefono?.trim())
       throw new BadRequestException('Campos requeridos: eeId, euEncargadoId, nombres, apellidoPaterno, correo, telefono');
     const correo = normalizarCorreo(body.correo);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo))
-      throw new BadRequestException('El correo del participante no es válido.');
+    const errDatos = errorNombrePersona(nombres, 'El nombre del participante')
+      || errorNombrePersona(apellidoPaterno, 'El apellido paterno del participante')
+      || errorCorreo(correo, 'El correo del participante')
+      || errorTelefono(body.telefono, 'El teléfono del participante');
+    if (errDatos) throw new BadRequestException(errDatos);
     const telefonoValidado = normalizarTelefono(body.telefono);
     if (telefonoValidado.length < 7)
       throw new BadRequestException('El teléfono del participante no es válido.');
@@ -10743,6 +10760,11 @@ export class AppController implements OnModuleInit {
   async updateEmpresaPerfil(@Body() body: any) {
     const { euId, nombres, apellidoPaterno, apellidoMaterno, telefono, cargo, urlFotoPerfil } = body;
     if (!euId) throw new BadRequestException('euId requerido');
+    const errPerfil = (nombres ? errorNombrePersona(nombres, 'El nombre') : null)
+      || (apellidoPaterno ? errorNombrePersona(apellidoPaterno, 'El apellido paterno') : null)
+      || errorNombrePersona(apellidoMaterno, 'El apellido materno', false)
+      || (telefono ? errorTelefono(telefono) : null);
+    if (errPerfil) throw new BadRequestException(errPerfil);
     // Si llega cargo, debe cumplir la regla (vacío = no se cambia).
     if (cargo !== undefined && limpiarCargo(cargo)) {
       const errCargo = errorCargo(cargo);

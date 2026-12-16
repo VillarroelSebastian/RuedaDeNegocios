@@ -13,6 +13,8 @@ import { PushService } from '../push/push.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { accionCronograma, ventanaActividad } from './horario-actividad.js';
 import { errorCargo } from '../common/validar-cargo.js';
+import { errorPaquete } from '../common/validar-paquete.js';
+import { errorNombrePersona, errorCorreo, errorTelefono, errorNombreEmpresa } from '../common/validar-persona.js';
 
 const EVENT_TIME_ZONE = 'America/La_Paz';
 const EMAIL_LOGO_CID = 'rueda-logo@ruedadenegocios';
@@ -249,7 +251,7 @@ export class ExtrasController implements OnModuleInit {
     // arrancar toda inscripción que quedara en APROBADO, con lo que el
     // auspiciador perdía el acceso en el siguiente reinicio del backend.
     const creado = await this.prisma.$transaction(async (tx) => {
-      const empresa = await tx.empresa.create({ data: { ciudad_id: ciudad.id, nombre: ausp.nombreEmpresa.substring(0,55), rubro: 'Auspiciador', descripcion: ausp.descripcion, telefonoWhatsapp: telefono, correoCorporativo: correo, estaActivo: 1 } });
+      const empresa = await tx.empresa.create({ data: { ciudad_id: ciudad.id, nombre: ausp.nombreEmpresa.substring(0,55), rubro: 'Auspiciador', descripcion: ausp.descripcion, telefonoWhatsapp: telefono, correoCorporativo: ausp.correoCorporativo || correo, estaActivo: 1 } });
       const ee = await tx.empresaevento.create({ data: { empresa_id: empresa.id, evento_id: ausp.evento_id, paquete_id: ausp.paquete_id, tipoParticipacion: ausp.paquete?.tipoParticipacion || 'PRESENCIAL', estadoHabilitacionAcceso: 'HABILITADO', estadoVerificacionPago: 'COMPLETADO', numeroParticipantes: ausp.cantidadIngresos, estaActivo: 1 } });
       const usuario = await tx.usuario.create({ data: { evento_id: ausp.evento_id, nombres, apellidoPaterno, apellidoMaterno: partes.join(' ') || null, correo, contrasenia: hash, telefono, urlFotoPerfil: '', rolEvento: 'EMPRESA', estaActivo: 1 } });
       await tx.empresa_usuario.create({ data: { empresa_id: empresa.id, empresaevento_id: ee.id, usuario_id: usuario.id, cargo: responsable.cargo || 'Responsable', esResponsable: 1, estaActivo: 1 } });
@@ -356,7 +358,9 @@ export class ExtrasController implements OnModuleInit {
   }
 
   private datosPaquete(body: any) {
-    const costo = Number(body.costo);
+    const errPaq = errorPaquete(body);
+    if (errPaq) throw new BadRequestException(errPaq);
+    const costo = Number(String(body.costo).replace(',', '.'));
     if (!Number.isFinite(costo) || costo < 0)
       throw new BadRequestException('El costo debe ser un número mayor o igual a 0.');
     const credenciales = Number(body.credencialesIncluidas);
@@ -468,17 +472,40 @@ export class ExtrasController implements OnModuleInit {
     return { ok: true };
   }
 
+  // Nombre único entre los paquetes activos del mismo evento.
+  private async validarNombrePaqueteUnico(nombre: string, eventoId: number, excluirId?: number) {
+    const repetido = await this.prisma.paquete.findFirst({
+      where: { evento_id: eventoId, estaActivo: 1, nombre: { equals: nombre, mode: 'insensitive' }, ...(excluirId ? { id: { not: excluirId } } : {}) },
+      select: { id: true },
+    });
+    if (repetido) throw new BadRequestException(`Ya existe un paquete llamado "${nombre}" en este evento.`);
+  }
+
   @Post('admin/paquetes')
   async crearPaquete(@Body() body: any) {
     const eventoId = await this.eventoAdministrableId(body.eventoId);
-    return this.prisma.paquete.create({ data: { ...this.datosPaquete(body), evento_id: eventoId } });
+    const datos = this.datosPaquete(body);
+    if (!this.esUrlSubidaValida(String(datos.urlQR))) throw new BadRequestException('El QR de pago debe ser una imagen subida desde el sistema.');
+    await this.validarNombrePaqueteUnico(datos.nombre, eventoId);
+    return this.prisma.paquete.create({ data: { ...datos, evento_id: eventoId } });
   }
 
   @Put('admin/paquetes/:id')
   async editarPaquete(@Param('id') id: string, @Body() body: any) {
+    const actual = await this.prisma.paquete.findFirst({ where: { id: Number(id), estaActivo: 1 } });
+    if (!actual) throw new BadRequestException('El paquete no existe o ya fue eliminado.');
+    const datos = this.datosPaquete(body);
+    // El QR se verifica solo si cambió (los ya cargados siguen siendo válidos).
+    if (datos.urlQR !== actual.urlQR && !this.esUrlSubidaValida(String(datos.urlQR)))
+      throw new BadRequestException('El QR de pago debe ser una imagen subida desde el sistema.');
+    await this.validarNombrePaqueteUnico(datos.nombre, actual.evento_id, actual.id);
+    if (datos.tipoPaquete !== actual.tipoPaquete) {
+      const usados = await this.prisma.empresaevento.count({ where: { paquete_id: actual.id, estaActivo: 1 } });
+      if (usados) throw new BadRequestException(`No se puede cambiar el tipo: ${usados} inscripción(es) ya usan este paquete.`);
+    }
     return this.prisma.paquete.update({
-      where: { id: Number(id) },
-      data: { ...this.datosPaquete(body), creadoModificadoFecha: new Date() },
+      where: { id: actual.id },
+      data: { ...datos, creadoModificadoFecha: new Date() },
     });
   }
 
@@ -571,8 +598,22 @@ export class ExtrasController implements OnModuleInit {
       throw new BadRequestException('La cantidad de ingresos debe estar entre 1 y 50.');
 
     return {
-      nombreEmpresa: this.texto(body.nombreEmpresa, 155, 'Nombre de la empresa')!,
-      descripcion: this.texto(body.descripcion, 1000, 'Descripción de la empresa')!,
+      nombreEmpresa: (() => {
+        const err = errorNombreEmpresa(body.nombreEmpresa);
+        if (err) throw new BadRequestException(err);
+        return this.texto(body.nombreEmpresa, 55, 'Nombre de la empresa')!;
+      })(),
+      descripcion: (() => {
+        const d = this.texto(body.descripcion, 1000, 'Descripción de la empresa')!;
+        if (d.length < 10 || (d.match(/[a-zA-ZÀ-ÿñÑ]/g) || []).length < 5)
+          throw new BadRequestException('Escribe una descripción de la empresa de al menos 10 caracteres.');
+        return d;
+      })(),
+      correoCorporativo: (() => {
+        const err = errorCorreo(body.correoCorporativo, 'El correo corporativo del auspiciador');
+        if (err) throw new BadRequestException(err);
+        return String(body.correoCorporativo).trim().toLowerCase();
+      })(),
       tipoAporte,
       detalleAporte,
       montoAporte,
@@ -600,9 +641,13 @@ export class ExtrasController implements OnModuleInit {
       throw new BadRequestException(
         `Declaraste ${cantidadIngresos} ingreso(s) pero cargaste ${limpias.length} persona(s). Deben coincidir.`,
       );
-    for (const p of limpias) {
-      if (!/^[\p{L}\p{M} .'-]+$/u.test(p.nombreCompleto) || p.nombreCompleto.split(' ').length < 2)
-        throw new BadRequestException('Registra nombres y apellidos validos, sin numeros.');
+    for (const [i, p] of limpias.entries()) {
+      const errNombre = errorNombrePersona(p.nombreCompleto, `El nombre de la persona ${i + 1}`, true, 155);
+      if (errNombre) throw new BadRequestException(errNombre);
+      if (p.nombreCompleto.split(' ').length < 2)
+        throw new BadRequestException(`Escribe nombres y apellido de la persona ${i + 1}.`);
+      const errContacto = errorCorreo(p.correo, `El correo de ${p.nombreCompleto}`) || errorTelefono(p.telefono, `El teléfono de ${p.nombreCompleto}`);
+      if (errContacto) throw new BadRequestException(errContacto);
       const errCargo = errorCargo(p.cargo, `El cargo de ${p.nombreCompleto}`, true, 105);
       if (errCargo) throw new BadRequestException(errCargo);
       if (p.correo.length > 105)
@@ -621,15 +666,23 @@ export class ExtrasController implements OnModuleInit {
       if (p.telefono.length > 45)
         throw new BadRequestException(`El teléfono de ${p.nombreCompleto} supera los 45 caracteres.`);
     }
+    const corporativo = String(body.correoCorporativo ?? '').trim().toLowerCase();
+    const conCorporativo = limpias.find((p: any) => p.correo === corporativo);
+    if (conCorporativo)
+      throw new BadRequestException(`El correo de ${conCorporativo.nombreCompleto} es el mismo que el corporativo. Cada correo solo puede usarse una vez en el registro.`);
     const repetido = limpias.find((p: any, i: number) =>
       limpias.findIndex((otra: any) => otra.correo === p.correo) !== i);
     if (repetido)
       throw new BadRequestException(`El correo "${repetido.correo}" está repetido entre los representantes del auspiciador.`);
+    const digitos = (t: string | null) => String(t ?? '').replace(/\D/g, '');
+    const telRepetido = limpias.find((p: any, i: number) => limpias.findIndex((o: any) => digitos(o.telefono) === digitos(p.telefono)) !== i);
+    if (telRepetido)
+      throw new BadRequestException(`El teléfono de ${telRepetido.nombreCompleto} está repetido en otra persona.`);
     return limpias;
   }
 
   private async validarCorreosAuspiciador(
-    personas: Array<{ correo: string | null }>, auspiciadorId?: number,
+    personas: Array<{ correo: string | null }>, auspiciadorId?: number, correoCorporativo?: string | null,
   ) {
     const correos = personas.map((p) => String(p.correo).trim().toLowerCase());
     const propios = auspiciadorId
@@ -655,6 +708,16 @@ export class ExtrasController implements OnModuleInit {
       }),
     ]);
     const ocupado = usuario?.correo || representante?.correo;
+    if (correoCorporativo) {
+      const otraEmpresa = await this.prisma.empresa.findFirst({
+        where: { estaActivo: 1, correoCorporativo: { equals: correoCorporativo, mode: 'insensitive' },
+          ...(auspiciadorId ? { NOT: { empresa_usuario: { some: { usuario: { telefono: { startsWith: `AUSP-${auspiciadorId}-` } } } } } } : {}) },
+        select: { nombre: true },
+      });
+      if (otraEmpresa) throw new BadRequestException(`El correo corporativo ya pertenece a "${otraEmpresa.nombre}".`);
+      const comoUsuario = await this.prisma.usuario.findFirst({ where: { estaActivo: 1, correo: { equals: correoCorporativo, mode: 'insensitive' } }, select: { id: true } });
+      if (comoUsuario) throw new BadRequestException('El correo corporativo ya lo usa una persona registrada. Usa el correo general de la empresa.');
+    }
     if (ocupado)
       throw new BadRequestException(`El correo "${ocupado}" ya está registrado como usuario o representante de otro auspiciador.`);
   }
@@ -664,7 +727,7 @@ export class ExtrasController implements OnModuleInit {
     const eventoId = await this.eventoPrincipalId();
     const datos = this.datosAuspiciador(body);
     const personas = this.personasValidadas(body, datos.cantidadIngresos);
-    await this.validarCorreosAuspiciador(personas);
+    await this.validarCorreosAuspiciador(personas, undefined, datos.correoCorporativo);
 
     const ausp = await this.prisma.auspiciador.create({
       data: { ...datos, evento_id: eventoId, personas: { create: personas } },
@@ -721,11 +784,15 @@ export class ExtrasController implements OnModuleInit {
     const auspId = Number(id);
     const datos = this.datosAuspiciador(body);
     const personas = this.personasValidadas(body, datos.cantidadIngresos);
-    await this.validarCorreosAuspiciador(personas, auspId);
+    await this.validarCorreosAuspiciador(personas, auspId, datos.correoCorporativo);
 
     await this.prisma.auspiciador.update({
       where: { id: auspId },
       data: { ...datos, creadoModificadoFecha: new Date() },
+    });
+    await this.prisma.empresa.updateMany({
+      where: { rubro: 'Auspiciador', estaActivo: 1, empresa_usuario: { some: { usuario: { telefono: { startsWith: `AUSP-${auspId}-` } } } } },
+      data: { nombre: datos.nombreEmpresa, correoCorporativo: datos.correoCorporativo, descripcion: datos.descripcion },
     });
 
     // Las personas que ya existen conservan su credencial; solo se emite QR a
@@ -804,16 +871,19 @@ export class ExtrasController implements OnModuleInit {
     const eventoId = await this.eventoPrincipalId();
     if (!eventoId) throw new BadRequestException('No hay un evento activo.');
 
-    const nombres = this.texto(body.nombres, 105, 'Nombres')!;
+    const errForo = errorNombrePersona(body.nombres, 'Los nombres')
+      || errorNombrePersona(body.apellidoPaterno, 'El apellido paterno')
+      || errorNombrePersona(body.apellidoMaterno, 'El apellido materno', false)
+      || errorCorreo(body.correo)
+      || errorTelefono(body.telefono)
+      || errorCargo(body.cargo, 'El cargo', false);
+    if (errForo) throw new BadRequestException(errForo);
+    const nombres = this.texto(body.nombres, 65, 'Nombres')!;
     const apellidoPaterno = this.texto(body.apellidoPaterno, 65, 'Apellido paterno')!;
     const apellidoMaterno = this.texto(body.apellidoMaterno, 65, 'Apellido materno', false);
     const cargo = this.texto(body.cargo, 55, 'Cargo', false);
-    const errCargo = errorCargo(cargo, 'El cargo', false);
-    if (errCargo) throw new BadRequestException(errCargo);
     const correo = String(body.correo ?? '').trim().toLowerCase();
     const telefono = String(body.telefono ?? '').trim();
-    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(correo)) throw new BadRequestException('El correo no es válido.');
-    if (!telefono || telefono.length > 45) throw new BadRequestException('El teléfono no es válido.');
 
     let paquete: { id: number; tipoParticipacion: string } | null = null;
     if (body.paquete_id) {
@@ -997,16 +1067,20 @@ export class ExtrasController implements OnModuleInit {
       );
     }
 
-    const nombres = this.texto(body.nombres, 105, 'Nombres')!;
+    const errForo = errorNombrePersona(body.nombres, 'Tus nombres')
+      || errorNombrePersona(body.apellidoPaterno, 'Tus apellidos')
+      || errorCorreo(body.correo, 'Tu correo')
+      || errorTelefono(body.telefono, 'Tu teléfono')
+      || errorCargo(body.profesion, 'La profesión u ocupación', false)
+      // La institución pasa a ser el nombre de la "empresa" del foro (55 caracteres).
+      || errorCargo(body.institucion, 'La institución u organización', true, 55);
+    if (errForo) throw new BadRequestException(errForo);
+    const nombres = this.texto(body.nombres, 65, 'Nombres')!;
     const apellidoPaterno = this.texto(body.apellidoPaterno, 65, 'Apellidos')!;
     const profesion = this.texto(body.profesion, 55, 'Profesión/ocupación', false);
-    const errProfesion = errorCargo(profesion, 'La profesión u ocupación', false);
-    if (errProfesion) throw new BadRequestException(errProfesion);
-    const institucion = this.texto(body.institucion, 105, 'Institución')!;
+    const institucion = this.texto(body.institucion, 55, 'Institución')!;
     const correo = String(body.correo ?? '').trim().toLowerCase();
     const telefono = String(body.telefono ?? '').trim();
-    if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(correo)) throw new BadRequestException('El correo no es válido.');
-    if (!telefono || telefono.length > 45) throw new BadRequestException('El teléfono no es válido.');
     const urlComprobante = this.texto(body?.comprobante?.urlComprobante, 505, 'Comprobante de pago', false);
     if (!urlComprobante) throw new BadRequestException('Debes subir tu comprobante de pago para completar el registro.');
 
@@ -1032,11 +1106,15 @@ export class ExtrasController implements OnModuleInit {
   async editarForoUsuario(@Param('id') id: string, @Body() body: any) {
     const usuario = await this.prisma.usuario.findFirst({ where: { id: Number(id), rolEvento: 'FORO', estaActivo: 1 } });
     if (!usuario) throw new BadRequestException('El usuario de foro no existe.');
-    const nombres = this.texto(body.nombres, 105, 'Nombres')!;
+    const errForo = errorNombrePersona(body.nombres, 'Los nombres')
+      || errorNombrePersona(body.apellidoPaterno, 'El apellido paterno')
+      || errorNombrePersona(body.apellidoMaterno, 'El apellido materno', false)
+      || errorTelefono(body.telefono);
+    if (errForo) throw new BadRequestException(errForo);
+    const nombres = this.texto(body.nombres, 65, 'Nombres')!;
     const apellidoPaterno = this.texto(body.apellidoPaterno, 65, 'Apellido paterno')!;
     const apellidoMaterno = this.texto(body.apellidoMaterno, 65, 'Apellido materno', false);
     const telefono = String(body.telefono ?? '').trim();
-    if (!telefono || telefono.length > 45) throw new BadRequestException('El teléfono no es válido.');
     await this.prisma.usuario.update({
       where: { id: usuario.id },
       data: { nombres, apellidoPaterno, apellidoMaterno, telefono, creadoModificadoFecha: new Date() },

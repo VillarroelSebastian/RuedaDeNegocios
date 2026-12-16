@@ -151,7 +151,7 @@ const inputCls = "w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm
 /* ════════════════════════════════════════════════════════════════
    PAGE
 ══════════════════════════════════════════════════════════════════ */
-function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }) {
+function RegistroEmpresaPage({ tipo = "empresa", onVolver }: { tipo?: "empresa" | "foro"; onVolver?: () => void }) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState(1);
@@ -360,6 +360,21 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
       if (!p.telefono.trim()) return `El teléfono del participante ${i + 2} es obligatorio.`;
       if (!validTel(p.telefono)) return `El teléfono del participante ${i + 2} no es válido. Usa solo dígitos, +, - o ().`;
     }
+    // Un correo y un teléfono por persona; el corporativo no se repite en nadie.
+    const corporativo = empresa.correoCorporativo.trim().toLowerCase();
+    const personasReg = [responsable, ...adicionales];
+    const vistosCorreo = new Map<string, number>();
+    const vistosTel = new Map<string, number>();
+    for (const [i, p] of personasReg.entries()) {
+      const quien = i === 0 ? "del responsable" : `del participante ${i + 1}`;
+      const c = p.correo.trim().toLowerCase();
+      if (c === corporativo) return `El correo ${quien} es el mismo que el correo corporativo. Cada correo solo puede usarse una vez: usa un correo personal.`;
+      if (vistosCorreo.has(c)) return `El correo ${quien} ya está usado por ${vistosCorreo.get(c) === 0 ? "el responsable" : `el participante ${vistosCorreo.get(c)! + 1}`}.`;
+      vistosCorreo.set(c, i);
+      const t = p.telefono.replace(/\D/g, "");
+      if (vistosTel.has(t)) return `El teléfono ${quien} ya está usado por ${vistosTel.get(t) === 0 ? "el responsable" : `el participante ${vistosTel.get(t)! + 1}`}.`;
+      vistosTel.set(t, i);
+    }
     const totalParticipantes = 1 + adicionales.length;
     if (totalParticipantes > participacion.numeroParticipantes) {
       return paquete
@@ -398,7 +413,8 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
     window.scrollTo(0, 0);
   };
 
-  const goPrev = () => { setStep((s) => s - 1); window.scrollTo(0, 0); };
+  // En el primer paso "Volver" regresa a elegir entre empresa y foro.
+  const goPrev = () => { if (step === 1) { onVolver?.(); return; } setStep((s) => s - 1); window.scrollTo(0, 0); };
 
   /* ─── Submit ─────────────────────────────────────────────────── */
   const handleSubmit = async () => {
@@ -1095,7 +1111,7 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
         {/* ── Navigation buttons ──────────────────────────────────── */}
         {step < 4 && (
           <div className="flex justify-between mt-8">
-            <button onClick={goPrev} disabled={step === 1}
+            <button onClick={goPrev} disabled={submitting || (step === 1 && !onVolver)}
               className="flex items-center gap-2 px-6 py-3 border border-gray-200 text-gray-600 font-semibold rounded-xl hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
               <ChevronLeft className="w-4 h-4" /> Volver
             </button>
@@ -1182,7 +1198,8 @@ function RegistroForoPage({ onVolver }: { onVolver: () => void }) {
     if (errTel) return showModal("error", "Falta un dato", errTel);
     const errProf = validarCargo(profesion, "La profesión u ocupación", false);
     if (errProf) return showModal("error", "Revisa tus datos", errProf);
-    if (institucion.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(institucion.trim())) return showModal("error", "Falta un dato", "Escribe tu institución u organización (letras, números y . , & - / ( )).");
+    const errInst = validarCargo(institucion, "La institución u organización", true, 55);
+    if (errInst) return showModal("error", "Revisa tus datos", errInst);
     if (!urlComprobante) return showModal("error", "Falta el comprobante", "Sube tu comprobante de pago para completar el registro.");
     if (submittingRef.current) return;
     submittingRef.current = true;
@@ -1290,7 +1307,7 @@ function RegistroForoPage({ onVolver }: { onVolver: () => void }) {
           <label className="block text-sm font-semibold text-gray-700 mb-1.5">Institución *</label>
           <div className="relative">
             <GraduationCap className="absolute left-3.5 top-3.5 w-4 h-4 text-gray-400" />
-            <input value={institucion} onChange={(e) => setInstitucion(textoLibre(e.target.value))} maxLength={105}
+            <input value={institucion} onChange={(e) => setInstitucion(textoLibre(e.target.value))} maxLength={55}
               className="w-full pl-10 pr-4 py-3 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]"
               placeholder="Empresa, universidad u organización" />
           </div>
@@ -1397,7 +1414,7 @@ function SelectorTipoRegistro({ onElegir }: { onElegir: (tipo: "empresa" | "foro
 
 export default function RegistroPage() {
   const [tipo, setTipo] = useState<"empresa" | "foro" | null>(null);
-  if (tipo === "empresa") return <RegistroEmpresaPage />;
+  if (tipo === "empresa") return <RegistroEmpresaPage onVolver={() => setTipo(null)} />;
   if (tipo === "foro") return <RegistroForoPage onVolver={() => setTipo(null)} />;
   return <SelectorTipoRegistro onElegir={setTipo} />;
 }

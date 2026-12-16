@@ -54,6 +54,7 @@ export default function ReinscripcionPage() {
   const [evento, setEvento] = useState<any>(null);
   const [cargando, setCargando] = useState(true);
   const [paso, setPaso] = useState<Paso>("correo");
+  const [cambiandoEncargado, setCambiandoEncargado] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const ocupadoRef = useRef(false);
 
@@ -150,11 +151,26 @@ export default function ReinscripcionPage() {
     setPersonas((prev) => prev.map((p) => (p.clave === clave ? { ...p, ...cambios } : p)));
   const marcarEncargado = (clave: string) =>
     setPersonas((prev) => prev.map((p) => ({ ...p, esResponsable: p.clave === clave, incluir: p.clave === clave ? true : p.incluir })));
+  // "Cambiar encargado": el anterior sale de la lista (no se usa su correo) y
+  // queda como encargado otra persona de la edición anterior o una nueva.
+  const cambiarEncargado = (clave: string | null) => {
+    setPersonas((prev) => {
+      const anterior = prev.find((p) => p.esResponsable);
+      let lista = prev
+        .filter((p) => !(anterior?.nueva && p.clave === anterior.clave))
+        .map((p) => (p.esResponsable ? { ...p, esResponsable: false, incluir: false } : p));
+      lista = clave
+        ? lista.map((p) => (p.clave === clave ? { ...p, esResponsable: true, incluir: true } : p))
+        : [{ ...personaVacia(), esResponsable: true }, ...lista];
+      return lista;
+    });
+    setCambiandoEncargado(false);
+  };
   const alternarIncluir = (p: Persona) => {
     if (!p.incluir && incluidas.length >= cupos)
       return showModal("warning", "Sin cupos libres", `Tu paquete incluye ${cupos} credencial(es). Quita a alguien o elige un paquete con más cupos.`);
     if (p.incluir && p.esResponsable)
-      return showModal("warning", "Es el encargado", "Primero elige a otra persona como encargada; el encargado siempre asiste.");
+      return showModal("warning", "Es el encargado", "El encargado siempre asiste. Si esta vez será otra persona, usa \"Cambiar encargado\".");
     actualizar(p.clave, { incluir: !p.incluir });
   };
   const agregarPersona = () => {
@@ -171,12 +187,13 @@ export default function ReinscripcionPage() {
         || (p.apellidoMaterno.trim() ? validarNombrePersona(p.apellidoMaterno, "Tu apellido materno") : null)
         || validarTelefonoCompleto(p.telefono, "Tu teléfono")
         || validarCargo(profesion, "La profesión u ocupación", false)
-        || (institucion.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(institucion.trim()) ? "Escribe tu institución u organización." : null);
+        || validarCargo(institucion, "La institución u organización", true, 55);
     }
     if (incluidas.length === 0) return "Selecciona al menos al encargado de la empresa.";
     if (incluidas.length > cupos) return `Tu paquete incluye ${cupos} credencial(es) y seleccionaste ${incluidas.length} personas.`;
     if (incluidas.filter((p) => p.esResponsable).length !== 1) return "Marca a una de las personas seleccionadas como encargada.";
     const correos = new Set<string>();
+    const telefonos = new Set<string>();
     for (const [i, p] of incluidas.entries()) {
       const quien = p.nombres.trim() || `la persona ${i + 1}`;
       const err = validarNombrePersona(p.nombres, `Los nombres de ${quien}`)
@@ -187,8 +204,13 @@ export default function ReinscripcionPage() {
         || validarTelefonoCompleto(p.telefono, `El teléfono de ${quien}`);
       if (err) return err;
       const c = p.correo.trim().toLowerCase();
+      // Un correo por registro: el corporativo (con el que se verificó) no puede ser de una persona.
+      if (c === correo.trim().toLowerCase()) return `El correo de ${quien} es el correo corporativo de la empresa y cada persona necesita su propio correo. Quítala de la lista y agrégala como persona nueva con su correo personal.`;
       if (correos.has(c)) return `El correo ${c} está repetido.`;
       correos.add(c);
+      const t = p.telefono.replace(/\D/g, '');
+      if (telefonos.has(t)) return `El teléfono de ${quien} está repetido en otra persona.`;
+      telefonos.add(t);
     }
     return null;
   };
@@ -387,7 +409,7 @@ export default function ReinscripcionPage() {
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-gray-600 mb-1">Institución *</label>
-                    <input value={institucion} onChange={(e) => setInstitucion(textoLibre(e.target.value))} maxLength={105} className={input} />
+                    <input value={institucion} onChange={(e) => setInstitucion(textoLibre(e.target.value))} maxLength={55} className={input} />
                   </div>
                 </div>
               </div>
@@ -403,7 +425,7 @@ export default function ReinscripcionPage() {
                   </span>
                 </div>
                 <div className="space-y-3">
-                  {personas.map((p) => (
+                  {[...personas].sort((a, b) => Number(b.esResponsable) - Number(a.esResponsable)).map((p) => (
                     <div key={p.clave} className={`rounded-2xl border bg-white p-4 ${p.incluir ? "border-green-200" : "border-gray-100 opacity-70"}`}>
                       <div className="flex flex-wrap items-center gap-3 mb-3">
                         <label className="inline-flex items-center gap-2 text-sm font-bold text-gray-800 cursor-pointer">
@@ -414,11 +436,34 @@ export default function ReinscripcionPage() {
                           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ${p.esResponsable ? "bg-amber-100 text-amber-800" : "bg-gray-100 text-gray-500 hover:bg-gray-200"}`}>
                           <Crown className="w-3.5 h-3.5" /> {p.esResponsable ? "Encargado" : "Hacer encargado"}
                         </button>
-                        {p.nueva && (
+                        {p.esResponsable && (
+                          <button type="button" onClick={() => setCambiandoEncargado((v) => !v)}
+                            className="inline-flex items-center gap-1 rounded-full border border-amber-300 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-50">
+                            <RefreshCw className="w-3.5 h-3.5" /> Cambiar encargado
+                          </button>
+                        )}
+                        {p.nueva && !p.esResponsable && (
                           <button type="button" onClick={() => setPersonas((prev) => prev.filter((x) => x.clave !== p.clave))}
                             className="ml-auto text-red-600 p-1" aria-label="Quitar persona"><Trash2 className="w-4 h-4" /></button>
                         )}
                       </div>
+                      {p.esResponsable && cambiandoEncargado && (
+                        <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                          <p className="text-xs font-semibold text-amber-900 mb-2">¿Quién será el encargado esta vez? {p.nueva ? "" : `${p.nombres} ${p.apellidoPaterno}`.trim() && `${p.nombres} ${p.apellidoPaterno} dejará de estar en la lista y su correo no se usará.`}</p>
+                          <div className="flex flex-wrap gap-2">
+                            {personas.filter((x) => !x.esResponsable && !x.nueva).map((x) => (
+                              <button key={x.clave} type="button" onClick={() => cambiarEncargado(x.clave)}
+                                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-800 hover:bg-amber-100">
+                                {`${x.nombres} ${x.apellidoPaterno}`.trim() || "Participante"}
+                              </button>
+                            ))}
+                            <button type="button" onClick={() => cambiarEncargado(null)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#449D3A] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#367d2e]">
+                              <Plus className="w-3.5 h-3.5" /> Registrar a una persona nueva como encargado
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {p.incluir && <CamposPersona p={p} onCambio={(c) => actualizar(p.clave, c)} />}
                     </div>
                   ))}
@@ -522,7 +567,7 @@ function CamposPersona({ p, onCambio, correoFijo, sinCargo }: {
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
       <div>
         <label className="block text-xs font-semibold text-gray-600 mb-1">Nombres *</label>
-        <input value={p.nombres} onChange={(e) => onCambio({ nombres: soloNombre(e.target.value) })} maxLength={105} className={input} />
+        <input value={p.nombres} onChange={(e) => onCambio({ nombres: soloNombre(e.target.value) })} maxLength={65} className={input} />
       </div>
       <div>
         <label className="block text-xs font-semibold text-gray-600 mb-1">Apellido paterno *</label>

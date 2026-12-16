@@ -19,8 +19,13 @@ import { Building2, User, Check, FileText, ChevronLeft, CheckCircle2, XCircle, A
 
 // Filtro al escribir según el campo de un participante: nombres sin dígitos ni
 // símbolos, cargo con texto básico y correo sin espacios en minúsculas.
+const CAMPOS_PERSONA = ['nombre', 'apellido', 'apellidoMaterno', 'cargo', 'correo', 'telefono'] as const;
+const ETIQUETAS_PERSONA: Record<(typeof CAMPOS_PERSONA)[number], string> = {
+  nombre: 'Nombres *', apellido: 'Apellido paterno *', apellidoMaterno: 'Apellido materno (opcional)',
+  cargo: 'Cargo *', correo: 'Correo *', telefono: 'Teléfono *',
+};
 function filtrarCampoPersona(campo: string, v: string): string {
-  if (campo === 'nombre' || campo === 'apellido') return soloNombre(v);
+  if (campo === 'nombre' || campo === 'apellido' || campo === 'apellidoMaterno') return soloNombre(v);
   if (campo === 'cargo') return textoLibre(v);
   if (campo === 'correo') return sinEspacios(v).toLowerCase();
   return v;
@@ -53,7 +58,7 @@ interface PaqueteRegistro {
   costo: number; credencialesIncluidas: number; maxParticipantes: number;
   tipoParticipacion: 'PRESENCIAL' | 'VIRTUAL' | 'HIBRIDO'; urlQR?: string | null;
 }
-interface Participante { nombre: string; apellido: string; correo: string; cargo: string; telefono: string }
+interface Participante { nombre: string; apellido: string; apellidoMaterno: string; correo: string; cargo: string; telefono: string }
 
 // ─── AppModal ────────────────────────────────────────────────────────────────
 type ModalType = 'success' | 'error' | 'warning' | 'confirm';
@@ -226,7 +231,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
   const [confirmadoPago, setConfirmadoPago] = useState(false);
 
   // Step 3
-  const [responsable, setResponsable] = useState<Participante>({ nombre: '', apellido: '', correo: '', cargo: '', telefono: '' });
+  const [responsable, setResponsable] = useState<Participante>({ nombre: '', apellido: '', apellidoMaterno: '', correo: '', cargo: '', telefono: '' });
   const [adicionales, setAdicionales] = useState<Participante[]>([]);
 
   // Step 4
@@ -312,11 +317,10 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
     return null;
   };
   const validateStep2 = () => {
-    if (!responsable.nombre.trim() || !responsable.apellido.trim()) return 'Nombre y apellido del responsable son requeridos.';
-    const errRespNombre = validarNombrePersona(responsable.nombre, 'El nombre del responsable');
+    const errRespNombre = validarNombrePersona(responsable.nombre, 'El nombre del responsable')
+      || validarNombrePersona(responsable.apellido, 'El apellido paterno del responsable')
+      || (responsable.apellidoMaterno.trim() ? validarNombrePersona(responsable.apellidoMaterno, 'El apellido materno del responsable') : null);
     if (errRespNombre) return errRespNombre;
-    const errRespApellido = validarNombrePersona(responsable.apellido, 'El apellido del responsable');
-    if (errRespApellido) return errRespApellido;
     if (!responsable.correo.trim()) return 'El correo del responsable es requerido.';
     if (!correoValido(responsable.correo)) return 'El correo del responsable no es válido.';
     const errCargoR = validarCargo(responsable.cargo, 'El cargo del responsable');
@@ -329,11 +333,27 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
       if (!correoValido(p.correo)) return `El correo del participante adicional ${i + 2} no es válido.`;
       const errNom = validarNombrePersona(p.nombre, `El nombre del participante ${i + 2}`);
       if (errNom) return errNom;
-      const errApe = validarNombrePersona(p.apellido, `El apellido del participante ${i + 2}`);
+      const errApe = validarNombrePersona(p.apellido, `El apellido paterno del participante ${i + 2}`)
+        || (p.apellidoMaterno.trim() ? validarNombrePersona(p.apellidoMaterno, `El apellido materno del participante ${i + 2}`) : null);
       if (errApe) return errApe;
       const errCargoP = validarCargo(p.cargo, `El cargo del participante ${i + 2}`);
       if (errCargoP) return errCargoP;
       if (!validTel(p.telefono)) return `El teléfono del participante adicional ${i + 2} no es válido.`;
+    }
+    // Un correo y un teléfono por persona; el corporativo no se repite en nadie.
+    const corporativo = correoEmpresa.trim().toLowerCase();
+    const vistosCorreo = new Map<string, number>();
+    const vistosTel = new Map<string, number>();
+    for (const [i, p] of [responsable, ...adicionales].entries()) {
+      const quien = i === 0 ? 'del responsable' : `del participante ${i + 1}`;
+      const otro = (j: number) => (j === 0 ? 'el responsable' : `el participante ${j + 1}`);
+      const c = p.correo.trim().toLowerCase();
+      if (c === corporativo) return `El correo ${quien} es el mismo que el correo corporativo. Cada correo solo puede usarse una vez: usa un correo personal.`;
+      if (vistosCorreo.has(c)) return `El correo ${quien} ya está usado por ${otro(vistosCorreo.get(c)!)}.`;
+      vistosCorreo.set(c, i);
+      const t = p.telefono.replace(/\D/g, '');
+      if (vistosTel.has(t)) return `El teléfono ${quien} ya está usado por ${otro(vistosTel.get(t)!)}.`;
+      vistosTel.set(t, i);
     }
     return null;
   };
@@ -426,8 +446,8 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
         participacion: { numeroParticipantes: numParticipantes, tipoParticipacion, paquete_id: paqueteId },
         comprobante: { urlComprobante: comprobanteUrl },
         participantes: [
-          { nombreCompleto: limpiarEspacios(`${responsable.nombre} ${responsable.apellido}`), cargo: limpiarEspacios(responsable.cargo), correo: responsable.correo.trim(), telefono: responsable.telefono.trim(), esResponsable: true },
-          ...adicionales.map(p => ({ nombreCompleto: limpiarEspacios(`${p.nombre} ${p.apellido}`), cargo: limpiarEspacios(p.cargo), correo: p.correo.trim(), telefono: p.telefono.trim(), esResponsable: false })),
+          { nombres: limpiarEspacios(responsable.nombre), apellidoPaterno: limpiarEspacios(responsable.apellido), apellidoMaterno: limpiarEspacios(responsable.apellidoMaterno), cargo: limpiarEspacios(responsable.cargo), correo: responsable.correo.trim(), telefono: responsable.telefono.trim(), esResponsable: true },
+          ...adicionales.map(p => ({ nombres: limpiarEspacios(p.nombre), apellidoPaterno: limpiarEspacios(p.apellido), apellidoMaterno: limpiarEspacios(p.apellidoMaterno), cargo: limpiarEspacios(p.cargo), correo: p.correo.trim(), telefono: p.telefono.trim(), esResponsable: false })),
         ],
       };
       const res = await fetch(`${API_URL}/public/registro`, {
@@ -799,8 +819,8 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
               {/* Responsable */}
               <View style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 16, padding: 16, marginBottom: 16 }}>
                 <Text style={{ fontSize: 14, fontWeight: '700', color: '#111827', marginBottom: 12 }}>Responsable principal *</Text>
-                {(['nombre', 'apellido', 'cargo', 'correo', 'telefono'] as const).map(field => (
-                  <Field key={field} label={`${field.charAt(0).toUpperCase() + field.slice(1)} *`}>
+                {CAMPOS_PERSONA.map(field => (
+                  <Field key={field} label={ETIQUETAS_PERSONA[field]}>
                     {field === 'telefono' ? (
                       <TelefonoInput value={responsable.telefono} dialDefecto={dialDePais(paisFinal)} onChange={v => setResponsable(r => ({ ...r, telefono: v }))} />
                     ) : (
@@ -808,7 +828,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
                         style={inp}
                         value={responsable[field]}
                         onChangeText={v => setResponsable(r => ({ ...r, [field]: filtrarCampoPersona(field, v) }))}
-                        placeholder={field === 'correo' ? 'correo@ejemplo.com' : field.charAt(0).toUpperCase() + field.slice(1)}
+                        placeholder={field === 'correo' ? 'correo@ejemplo.com' : ETIQUETAS_PERSONA[field].replace(/ \*| \(opcional\)/, '')}
                         placeholderTextColor="#9ca3af"
                         keyboardType={field === 'correo' ? 'email-address' : 'default'}
                         autoCapitalize={field === 'correo' ? 'none' : 'words'}
@@ -828,8 +848,8 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
                       <Text style={{ color: '#ef4444', fontSize: 13, fontWeight: '600' }}>Eliminar</Text>
                     </TouchableOpacity>
                   </View>
-                  {(['nombre', 'apellido', 'cargo', 'correo', 'telefono'] as const).map(field => (
-                    <Field key={field} label={`${field.charAt(0).toUpperCase() + field.slice(1)} *`}>
+                  {CAMPOS_PERSONA.map(field => (
+                    <Field key={field} label={ETIQUETAS_PERSONA[field]}>
                       {field === 'telefono' ? (
                         <TelefonoInput value={p.telefono} dialDefecto={dialDePais(paisFinal)} onChange={v => setAdicionales(arr => arr.map((x, j) => j === i ? { ...x, telefono: v } : x))} />
                       ) : (
@@ -837,7 +857,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
                           style={inp}
                           value={p[field]}
                           onChangeText={v => setAdicionales(arr => arr.map((x, j) => j === i ? { ...x, [field]: filtrarCampoPersona(field, v) } : x))}
-                          placeholder={field === 'correo' ? 'correo@ejemplo.com' : field.charAt(0).toUpperCase() + field.slice(1)}
+                          placeholder={field === 'correo' ? 'correo@ejemplo.com' : ETIQUETAS_PERSONA[field].replace(/ \*| \(opcional\)/, '')}
                           placeholderTextColor="#9ca3af"
                           keyboardType={field === 'correo' ? 'email-address' : 'default'}
                           autoCapitalize={field === 'correo' ? 'none' : 'words'}
@@ -852,7 +872,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
               {adicionales.length + 1 < numParticipantes && (
                 <TouchableOpacity
                   style={{ borderWidth: 2, borderColor: '#5B9A27', borderStyle: 'dashed', borderRadius: 14, padding: 14, alignItems: 'center', marginBottom: 16 }}
-                  onPress={() => setAdicionales(arr => [...arr, { nombre: '', apellido: '', correo: '', cargo: '', telefono: '' }])}
+                  onPress={() => setAdicionales(arr => [...arr, { nombre: '', apellido: '', apellidoMaterno: '', correo: '', cargo: '', telefono: '' }])}
                 >
                   <Text style={{ color: '#5B9A27', fontWeight: '700', fontSize: 14 }}>+ Agregar participante adicional</Text>
                   <Text style={{ color: '#9ca3af', fontSize: 11, marginTop: 2 }}>{adicionales.length + 1} / {numParticipantes} registrados</Text>
@@ -968,7 +988,8 @@ function RegistroForoScreen({ navigation }: any) {
     if (errTel) return showModal('warning', 'Falta un dato', errTel);
     const errProf = validarCargo(profesion, 'La profesión u ocupación', false);
     if (errProf) return showModal('warning', 'Revisa tus datos', errProf);
-    if (institucion.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(institucion.trim())) return showModal('warning', 'Falta un dato', 'Escribe tu institución u organización (letras, números y . , & - / ( )).');
+    const errInst = validarCargo(institucion, 'La institución u organización', true, 55);
+    if (errInst) return showModal('warning', 'Revisa tus datos', errInst);
     if (!comprobanteUrl) return showModal('warning', 'Falta el comprobante', 'Sube tu comprobante de pago para completar el registro.');
     if (submittingRef.current) return;
     submittingRef.current = true;
@@ -1050,7 +1071,7 @@ function RegistroForoScreen({ navigation }: any) {
             <TextInput style={inp} value={profesion} onChangeText={(v) => setProfesion(textoLibre(v))} maxLength={55} placeholder="Ej: Ingeniero comercial" placeholderTextColor="#9ca3af" />
           </Field>
           <Field label="Institución *">
-            <TextInput style={inp} value={institucion} onChangeText={(v) => setInstitucion(textoLibre(v))} maxLength={105} placeholder="Empresa, universidad u organización" placeholderTextColor="#9ca3af" />
+            <TextInput style={inp} value={institucion} onChangeText={(v) => setInstitucion(textoLibre(v))} maxLength={55} placeholder="Empresa, universidad u organización" placeholderTextColor="#9ca3af" />
           </Field>
 
           <View style={{ marginTop: 10, paddingTop: 18, borderTopWidth: 1, borderTopColor: '#f3f4f6' }}>
@@ -1161,7 +1182,7 @@ function SelectorTipoRegistro({ onElegir, onLogin, onReinscripcion }: { onElegir
 
 export default function RegistroScreen({ navigation }: any) {
   const [tipo, setTipo] = useState<'empresa' | 'foro' | null>(null);
-  if (tipo === 'empresa') return <RegistroEmpresaScreen navigation={navigation} />;
+  if (tipo === 'empresa') return <RegistroEmpresaScreen navigation={{ ...navigation, goBack: () => setTipo(null) }} />;
   if (tipo === 'foro') return <RegistroForoScreen navigation={{ ...navigation, goBack: () => setTipo(null) }} />;
   return <SelectorTipoRegistro onElegir={setTipo} onLogin={() => navigation.replace('Login')} onReinscripcion={() => navigation.replace('Reinscripcion')} />;
 }

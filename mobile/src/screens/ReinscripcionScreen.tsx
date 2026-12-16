@@ -40,6 +40,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
   const [evento, setEvento] = useState<any>(null);
   const [cargando, setCargando] = useState(true);
   const [paso, setPaso] = useState<Paso>('correo');
+  const [cambiandoEncargado, setCambiandoEncargado] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const ocupadoRef = useRef(false);
   const [correo, setCorreo] = useState('');
@@ -119,9 +120,24 @@ export default function ReinscripcionScreen({ navigation }: any) {
   };
   const actualizar = (clave: string, c: Partial<Persona>) => setPersonas((prev) => prev.map((p) => (p.clave === clave ? { ...p, ...c } : p)));
   const marcarEncargado = (clave: string) => setPersonas((prev) => prev.map((p) => ({ ...p, esResponsable: p.clave === clave, incluir: p.clave === clave ? true : p.incluir })));
+  // "Cambiar encargado": el anterior sale de la lista (no se usa su correo) y
+  // queda como encargado otra persona de la edición anterior o una nueva.
+  const cambiarEncargado = (clave: string | null) => {
+    setPersonas((prev) => {
+      const anterior = prev.find((p) => p.esResponsable);
+      let lista = prev
+        .filter((p) => !(anterior?.nueva && p.clave === anterior.clave))
+        .map((p) => (p.esResponsable ? { ...p, esResponsable: false, incluir: false } : p));
+      lista = clave
+        ? lista.map((p) => (p.clave === clave ? { ...p, esResponsable: true, incluir: true } : p))
+        : [{ ...personaVacia(), esResponsable: true }, ...lista];
+      return lista;
+    });
+    setCambiandoEncargado(false);
+  };
   const alternarIncluir = (p: Persona) => {
     if (!p.incluir && incluidas.length >= cupos) return aviso('warning', 'Sin cupos libres', `Tu paquete incluye ${cupos} credencial(es). Quita a alguien o elige un paquete mayor.`);
-    if (p.incluir && p.esResponsable) return aviso('warning', 'Es el encargado', 'Primero elige a otra persona como encargada.');
+    if (p.incluir && p.esResponsable) return aviso('warning', 'Es el encargado', 'El encargado siempre asiste. Si esta vez será otra persona, usa "Cambiar encargado".');
     actualizar(p.clave, { incluir: !p.incluir });
   };
   const agregarPersona = () => {
@@ -137,12 +153,13 @@ export default function ReinscripcionScreen({ navigation }: any) {
         || (p.apellidoMaterno.trim() ? validarNombrePersona(p.apellidoMaterno, 'Tu apellido materno') : null)
         || validarTelefonoCompleto(p.telefono, 'Tu teléfono')
         || validarCargo(profesion, 'La profesión u ocupación', false)
-        || (institucion.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(institucion.trim()) ? 'Escribe tu institución u organización.' : null);
+        || validarCargo(institucion, 'La institución u organización', true, 55);
     }
     if (!incluidas.length) return 'Selecciona al menos al encargado de la empresa.';
     if (incluidas.length > cupos) return `Tu paquete incluye ${cupos} credencial(es) y seleccionaste ${incluidas.length}.`;
     if (incluidas.filter((p) => p.esResponsable).length !== 1) return 'Marca a una de las personas seleccionadas como encargada.';
     const correos = new Set<string>();
+    const telefonos = new Set<string>();
     for (const [i, p] of incluidas.entries()) {
       const quien = p.nombres.trim() || `la persona ${i + 1}`;
       const err = validarNombrePersona(p.nombres, `Los nombres de ${quien}`)
@@ -153,8 +170,13 @@ export default function ReinscripcionScreen({ navigation }: any) {
         || validarTelefonoCompleto(p.telefono, `El teléfono de ${quien}`);
       if (err) return err;
       const c = p.correo.trim().toLowerCase();
+      // Un correo por registro: el corporativo (con el que se verificó) no puede ser de una persona.
+      if (c === correo.trim().toLowerCase()) return `El correo de ${quien} es el correo corporativo de la empresa y cada persona necesita su propio correo. Quítala de la lista y agrégala como persona nueva con su correo personal.`;
       if (correos.has(c)) return `El correo ${c} está repetido.`;
       correos.add(c);
+      const t = p.telefono.replace(/\D/g, '');
+      if (telefonos.has(t)) return `El teléfono de ${quien} está repetido en otra persona.`;
+      telefonos.add(t);
     }
     return null;
   };
@@ -338,7 +360,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
                 <Etiqueta t="Profesión / ocupación" />
                 <TextInput value={profesion} onChangeText={(t) => setProfesion(textoLibre(t))} maxLength={55} style={inputStyle} />
                 <Etiqueta t="Institución *" />
-                <TextInput value={institucion} onChangeText={(t) => setInstitucion(textoLibre(t))} maxLength={105} style={inputStyle} />
+                <TextInput value={institucion} onChangeText={(t) => setInstitucion(textoLibre(t))} maxLength={55} style={inputStyle} />
               </View>
             ) : (<>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -346,7 +368,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
                 <Text style={{ fontSize: 12, fontWeight: '700', color: incluidas.length > cupos ? '#b91c1c' : '#2f7a27', backgroundColor: incluidas.length > cupos ? '#fee2e2' : '#dcfce7', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 }}>{incluidas.length} de {cupos}</Text>
               </View>
               <Text style={{ fontSize: 12, color: '#6b7280', marginBottom: 12 }}>Marca a quienes vuelven, corrige sus datos o registra a alguien nuevo.</Text>
-              {personas.map((p) => (
+              {[...personas].sort((a, b) => Number(b.esResponsable) - Number(a.esResponsable)).map((p) => (
                 <View key={p.clave} style={{ backgroundColor: '#fff', borderRadius: 16, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: p.incluir ? '#bbf7d0' : '#f3f4f6', opacity: p.incluir ? 1 : 0.7 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <TouchableOpacity onPress={() => alternarIncluir(p)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
@@ -359,8 +381,26 @@ export default function ReinscripcionScreen({ navigation }: any) {
                       <Crown size={13} color={p.esResponsable ? '#92400e' : '#6b7280'} />
                       <Text style={{ fontSize: 11, fontWeight: '700', color: p.esResponsable ? '#92400e' : '#6b7280' }}>{p.esResponsable ? 'Encargado' : 'Hacer encargado'}</Text>
                     </TouchableOpacity>
-                    {p.nueva && <TouchableOpacity onPress={() => setPersonas((prev) => prev.filter((x) => x.clave !== p.clave))} hitSlop={8}><Trash2 size={16} color="#dc2626" /></TouchableOpacity>}
+                    {p.nueva && !p.esResponsable && <TouchableOpacity onPress={() => setPersonas((prev) => prev.filter((x) => x.clave !== p.clave))} hitSlop={8}><Trash2 size={16} color="#dc2626" /></TouchableOpacity>}
                   </View>
+                  {p.esResponsable && (
+                    <TouchableOpacity onPress={() => setCambiandoEncargado((v) => !v)} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8, borderWidth: 1, borderColor: '#fcd34d', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 }}>
+                      <RefreshCw size={13} color="#92400e" /><Text style={{ fontSize: 11, fontWeight: '700', color: '#92400e' }}>Cambiar encargado</Text>
+                    </TouchableOpacity>
+                  )}
+                  {p.esResponsable && cambiandoEncargado && (
+                    <View style={{ marginTop: 8, backgroundColor: '#fffbeb', borderWidth: 1, borderColor: '#fde68a', borderRadius: 12, padding: 10, gap: 6 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: '#78350f' }}>¿Quién será el encargado esta vez?{!p.nueva && `${p.nombres} ${p.apellidoPaterno}`.trim() ? ` ${p.nombres} ${p.apellidoPaterno} dejará de estar en la lista y su correo no se usará.` : ''}</Text>
+                      {personas.filter((x) => !x.esResponsable && !x.nueva).map((x) => (
+                        <TouchableOpacity key={x.clave} onPress={() => cambiarEncargado(x.clave)} style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#fcd34d', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10 }}>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: '#1f2937' }}>{`${x.nombres} ${x.apellidoPaterno}`.trim() || 'Participante'}</Text>
+                        </TouchableOpacity>
+                      ))}
+                      <TouchableOpacity onPress={() => cambiarEncargado(null)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: GREEN, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 10 }}>
+                        <Plus size={14} color="#fff" /><Text style={{ fontSize: 12, fontWeight: '700', color: '#fff' }}>Registrar a una persona nueva como encargado</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
                   {p.incluir && renderCampos(p)}
                 </View>
               ))}

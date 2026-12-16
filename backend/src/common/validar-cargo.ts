@@ -9,7 +9,7 @@ export function errorCargo(valor: unknown, etiqueta = 'El cargo', obligatorio = 
   if (v.length > max) return `${etiqueta} no puede superar ${max} caracteres.`;
   if (!REGEX_TEXTO.test(v)) return `${etiqueta} solo admite letras, números, espacios y . , - / ( ) &.`;
   if (!/^[a-zA-ZÀ-ÿñÑ]/.test(v)) return `${etiqueta} debe empezar con una letra.`;
-  if ((v.match(/[a-zA-ZÀ-ÿñÑ]/g) || []).length < 2) return `${etiqueta} debe tener al menos 2 letras (ej: Gerente).`;
+  if ((v.match(/[a-zA-ZÀ-ÿñÑ]/g) || []).length < 2) return `${etiqueta} debe tener al menos 2 letras.`;
   if (/(.)\1{3,}/i.test(v)) return `${etiqueta} no puede repetir el mismo carácter 4 veces seguidas.`;
   if (/([.,&\-'()/])\1/.test(v)) return `${etiqueta} no puede tener signos repetidos seguidos.`;
   return null;

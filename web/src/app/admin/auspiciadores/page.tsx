@@ -24,6 +24,7 @@ type Paquete = { id: number; nombre: string; costo: number };
 type Auspiciador = {
   id: number;
   nombreEmpresa: string;
+  correoCorporativo?: string | null;
   descripcion: string;
   tipoAporte: "DINERO" | "INSUMOS" | "AMBOS";
   detalleAporte: string | null;
@@ -57,7 +58,7 @@ export default function AuspiciadoresPage() {
   const [guardando, setGuardando] = useState(false);
   const guardandoRef = useRef(false);
   const [form, setForm] = useState({
-    nombreEmpresa: "", descripcion: "", tipoAporte: "DINERO",
+    nombreEmpresa: "", correoCorporativo: "", descripcion: "", tipoAporte: "DINERO",
     montoAporte: "", detalleAporte: "", paquete_id: "", cantidadIngresos: 1,
   });
   const [personas, setPersonas] = useState<Persona[]>([personaVacia()]);
@@ -94,7 +95,7 @@ export default function AuspiciadoresPage() {
 
   const abrirNuevo = () => {
     setEditandoId(null);
-    setForm({ nombreEmpresa: "", descripcion: "", tipoAporte: "DINERO", montoAporte: "", detalleAporte: "", paquete_id: "", cantidadIngresos: 1 });
+    setForm({ nombreEmpresa: "", correoCorporativo: "", descripcion: "", tipoAporte: "DINERO", montoAporte: "", detalleAporte: "", paquete_id: "", cantidadIngresos: 1 });
     setPersonas([personaVacia()]);
     setAbierto(true);
   };
@@ -103,6 +104,7 @@ export default function AuspiciadoresPage() {
     setEditandoId(a.id);
     setForm({
       nombreEmpresa: a.nombreEmpresa,
+      correoCorporativo: a.correoCorporativo ?? "",
       descripcion: a.descripcion ?? "",
       tipoAporte: a.tipoAporte,
       montoAporte: a.montoAporte != null ? String(a.montoAporte) : "",
@@ -133,7 +135,9 @@ export default function AuspiciadoresPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...form,
-          montoAporte: form.montoAporte ? Number(form.montoAporte) : null,
+          nombreEmpresa: form.nombreEmpresa.replace(/\s+/g, " ").trim(),
+          correoCorporativo: form.correoCorporativo.trim().toLowerCase(),
+          montoAporte: form.montoAporte ? Number(form.montoAporte.replace(",", ".")) : null,
           paquete_id: form.paquete_id ? Number(form.paquete_id) : null,
           personas: personas.map((p) => ({
             nombreCompleto: [p.nombres, p.apellidoPaterno, p.apellidoMaterno].map((s) => (s || "").trim()).filter(Boolean).join(" "),
@@ -372,10 +376,22 @@ export default function AuspiciadoresPage() {
                 <label className="block text-xs font-bold text-gray-700 mb-1.5">
                   Nombre de la empresa <span className="text-red-500">*</span>
                 </label>
-                <input value={form.nombreEmpresa} maxLength={155}
-                  onChange={(e) => setForm({ ...form, nombreEmpresa: e.target.value })}
+                <input value={form.nombreEmpresa} maxLength={55}
+                  onChange={(e) => setForm({ ...form, nombreEmpresa: textoLibre(e.target.value) })}
                   className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]"
                   placeholder="Ej. Banco Ganadero S.A." />
+                <p className="text-[11px] text-gray-400 mt-1 text-right">{form.nombreEmpresa.length}/55</p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1.5">
+                  Correo corporativo <span className="text-red-500">*</span>
+                </label>
+                <input value={form.correoCorporativo} maxLength={105} type="email"
+                  onChange={(e) => setForm({ ...form, correoCorporativo: sinEspacios(e.target.value).toLowerCase() })}
+                  className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]"
+                  placeholder="contacto@empresa.com" />
+                <p className="text-[11px] text-gray-400 mt-1">Correo general de la empresa. Debe ser distinto del correo de cada persona.</p>
               </div>
 
               <div>
@@ -412,8 +428,8 @@ export default function AuspiciadoresPage() {
                   <label className="block text-xs font-bold text-gray-700 mb-1.5">
                     Monto aportado (Bs.) <span className="text-red-500">*</span>
                   </label>
-                  <input type="number" min={0.01} max={99999999.99} step={0.01} value={form.montoAporte}
-                    onChange={(e) => setForm({ ...form, montoAporte: e.target.value })}
+                  <input inputMode="decimal" maxLength={11} value={form.montoAporte}
+                    onChange={(e) => setForm({ ...form, montoAporte: e.target.value.replace(/[^\d.,]/g, "") })}
                     className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]"
                     placeholder="Ej. 5000" />
                 </div>
@@ -471,15 +487,15 @@ export default function AuspiciadoresPage() {
                     <div key={i} className="rounded-xl border border-gray-100 bg-gray-50/50 p-3">
                       <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-2">Persona {i + 1}</p>
                       <div className="grid min-w-0 grid-cols-1 md:grid-cols-3 gap-2">
-                        <input value={p.nombres || ""} maxLength={105}
+                        <input value={p.nombres || ""} maxLength={65}
                           onChange={(e) => setPersonas(personas.map((x, j) => j === i ? { ...x, nombres: soloNombre(e.target.value) } : x))}
                           className="w-full min-w-0 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#449D3A]"
                           placeholder="Nombres *" />
-                        <input value={p.apellidoPaterno || ""} maxLength={105}
+                        <input value={p.apellidoPaterno || ""} maxLength={65}
                           onChange={(e) => setPersonas(personas.map((x, j) => j === i ? { ...x, apellidoPaterno: soloNombre(e.target.value) } : x))}
                           className="w-full min-w-0 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#449D3A]"
                           placeholder="Apellido paterno *" />
-                        <input value={p.apellidoMaterno || ""} maxLength={105}
+                        <input value={p.apellidoMaterno || ""} maxLength={65}
                           onChange={(e) => setPersonas(personas.map((x, j) => j === i ? { ...x, apellidoMaterno: soloNombre(e.target.value) } : x))}
                           className="w-full min-w-0 px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#449D3A]"
                           placeholder="Apellido materno" />
