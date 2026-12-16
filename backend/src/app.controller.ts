@@ -50,6 +50,29 @@ function enmascararCorreo(correo: string): string {
   return `${visible}@${dominio}`;
 }
 
+// Intención de agendar: "agendar", "agendar una", "quiero una reunión", "nueva reunión"...
+const MESA_AUTOMATICA = 'Cualquiera / Automática';
+const RE_AGENDAR_REUNION = /\bagendar\b|\bagenda\s+(una\s+|otra\s+)?reunion|(programar|solicitar|pedir|crear|nueva|quiero|hacer|coordinar)\s+(una\s+|otra\s+)?reunion|reunion con\s+\S+/;
+
+// Hora escrita por el usuario: "9", "15", "5:30", "3 pm", "a las 10", "15h", "15.30 hrs".
+// Devuelve las horas posibles (9 → 9 y 21) y los minutos si los escribió.
+function parsearHoraEscrita(msg: string): { horas: number[]; minutos: number | null; texto: string } | null {
+  const limpio = msg.toLowerCase()
+    .replace(/a\.?\s*m\.?/g, 'am').replace(/p\.?\s*m\.?/g, 'pm')
+    .replace(/\b(a\s+las|a\s+la|las|la|hrs?|horas?|hs)\b/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  const m = limpio.match(/^(\d{1,2})(?:\s*[:.h]\s*(\d{2}))?\s*h?\s*(am|pm)?$/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = m[2] != null ? Number(m[2]) : null;
+  if (hh > 23 || (mm != null && mm > 59)) return null;
+  let horas: number[];
+  if (m[3] === 'pm') horas = [hh % 12 + 12];
+  else if (m[3] === 'am') horas = [hh % 12];
+  else horas = hh >= 1 && hh < 12 ? [hh, hh + 12] : [hh];
+  return { horas, minutos: mm, texto: `${hh}:${String(mm ?? 0).padStart(2, '0')}${m[3] ? ` ${m[3]}` : ''}` };
+}
+
 function generarCodigo(): string {
   return Math.floor(100000 + Math.random() * 900000).toString();
 }
@@ -6989,7 +7012,7 @@ export class AppController implements OnModuleInit {
     const codigoBuscado = msg.match(/\brb-[a-z0-9]+-\d+\b/i)?.[0];
     const busquedaExplicita = msg.match(/(?:buscar|busca|encontrar|encuentra|datos de|informacion de)\s+(?:la\s+)?(?:empresa\s+)?(.+)$/i)?.[1]?.trim();
     const terminoEmpresa = codigoBuscado || busquedaExplicita;
-    const esComandoDeAgendamiento = /(agendar|programar|solicitar|pedir)\s+(una\s+|otra\s+)?reunion|reunion con\s+\S+/.test(msg);
+    const esComandoDeAgendamiento = RE_AGENDAR_REUNION.test(msg);
     if (esEncargado && terminoEmpresa && !esComandoDeAgendamiento) {
       const encontrada = await this.prisma.empresaevento.findFirst({
         where: {
@@ -7017,6 +7040,54 @@ export class AppController implements OnModuleInit {
     if (esEncargado) {
       const respAgendar = await this.asistenteAgendarReunion(Number(eeId), body.euId, msg, body.contexto, eventoId);
       if (respAgendar) return respAgendar;
+    } else if (esComandoDeAgendamiento) {
+      return { respuesta: 'Solo el encargado de tu empresa puede agendar reuniones. Pídele que lo haga desde su cuenta.', opciones: opcionesParticipante };
+    }
+
+    // ── solicitudes de reunión (enviadas / recibidas) ────────────────────────
+    // Van antes que "reuniones" porque "solicitudes de reunión" también
+    // contiene la palabra reunión.
+    const incluirEmpresas = {
+      empresaevento_solicitudreunion_empresaEvento_idToempresaevento: { include: { empresa: { select: { nombre: true } } } },
+      empresaevento_solicitudreunion_empresaEventorReceptora_idToempresaevento: { include: { empresa: { select: { nombre: true } } } },
+      mesa: { select: { numeroMesa: true } },
+    };
+    const lineaSolicitud = (s: any, i: number, otra: string) =>
+      `${i + 1}. ${otra} — ${fmtFecha(s.fechaHoraInicioPropuesta)} a las ${fmtHora(s.fechaHoraInicioPropuesta)} · ${s.tipoReunion === 'VIRTUAL' ? 'Virtual' : `Presencial${s.mesa?.numeroMesa ? ` (Mesa ${s.mesa.numeroMesa})` : ''}`}`;
+    const quiereEnviadas = /enviad|esperando|por confirmar|sin confirmar|mis solicitudes|que (yo )?(envie|pedi|solicite)/.test(msg);
+    const quiereRecibidas = /recibid|me (enviaron|pidieron|solicitaron)|por responder/.test(msg);
+    if (esEncargado && (quiereEnviadas || quiereRecibidas || /solicitud|pedido|pendiente/.test(msg))) {
+      const ahora = new Date();
+      const verEnviadas = quiereEnviadas || !quiereRecibidas;
+      const verRecibidas = quiereRecibidas || !quiereEnviadas;
+      const partes: string[] = [];
+      if (verRecibidas) {
+        const recibidas = await this.prisma.solicitudreunion.findMany({
+          where: { estaActivo: 1, estadoSolicitud: 'PENDIENTE', empresaEventorReceptora_id: eeId, fechaHoraInicioPropuesta: { gte: ahora } },
+          include: incluirEmpresas, orderBy: { fechaHoraInicioPropuesta: 'asc' }, take: 15,
+        });
+        partes.push(recibidas.length
+          ? `📥 Solicitudes RECIBIDAS que esperan tu respuesta (${recibidas.length}):\n${recibidas.map((r: any, i) => lineaSolicitud(r, i, r.empresaevento_solicitudreunion_empresaEvento_idToempresaevento?.empresa?.nombre ?? 'Empresa')).join('\n')}\nAcéptalas o recházalas en la sección Solicitudes.`
+          : '📥 No tienes solicitudes recibidas pendientes de responder.');
+      }
+      if (verEnviadas) {
+        const enviadas = await this.prisma.solicitudreunion.findMany({
+          where: { estaActivo: 1, estadoSolicitud: 'PENDIENTE', empresaEvento_id: eeId, fechaHoraInicioPropuesta: { gte: ahora } },
+          include: incluirEmpresas, orderBy: { fechaHoraInicioPropuesta: 'asc' }, take: 15,
+        });
+        partes.push(enviadas.length
+          ? `📤 Solicitudes ENVIADAS esperando confirmación (${enviadas.length}):\n${enviadas.map((r: any, i) => lineaSolicitud(r, i, r.empresaevento_solicitudreunion_empresaEventorReceptora_idToempresaevento?.empresa?.nombre ?? 'Empresa')).join('\n')}\nTe avisaremos cuando la otra empresa responda.`
+          : '📤 No tienes solicitudes enviadas esperando confirmación.');
+      }
+      return { respuesta: partes.join('\n\n') };
+    }
+
+    // "reunión" / "reuniones" solo: ofrecer las opciones relacionadas.
+    if (/^(mis\s+|ver\s+)?reunion(es)?\??$/.test(msg.trim())) {
+      const opciones = esEncargado
+        ? ['Agendar una reunión', 'Mi próxima reunión', 'Todas mis reuniones aceptadas', 'Solicitudes enviadas', 'Solicitudes recibidas']
+        : ['Mi próxima reunión', 'Todas mis reuniones aceptadas', 'Mi próxima mesa'];
+      return { respuesta: `¿Qué necesitas sobre tus reuniones?\n${opciones.map((o, i) => `${i + 1}. ${o}`).join('\n')}`, opciones };
     }
 
     // Listado y total: una reunión existe únicamente después de aceptar la solicitud.
@@ -7096,7 +7167,7 @@ export class AppController implements OnModuleInit {
     }
 
     // ── cronograma / charlas ─────────────────────────────────────────────────
-    if (/cronograma|charla|conferencia|programa|agenda/i.test(msg)) {
+    if (/cronograma|charla|conferencia|agenda del evento|programa del evento|programacion|^agenda$|^programa$/i.test(msg.trim())) {
       if ((evento as any).urlImagenCronogramaCharlas) {
         return { respuesta: 'Aquí tienes el cronograma de charlas del evento.', imageUrl: (evento as any).urlImagenCronogramaCharlas };
       }
@@ -7128,25 +7199,6 @@ export class AppController implements OnModuleInit {
       };
     }
 
-    // ── solicitudes pendientes ───────────────────────────────────────────────
-    // Solo las RECIBIDAS: son las que requieren una acción tuya (aceptar o
-    // rechazar). Una solicitud que TÚ enviaste y sigue pendiente no necesita
-    // que hagas nada todavía, así que no tiene sentido avisarte de ella aquí.
-    if (esEncargado && /solicitud|pedido|pendiente/i.test(msg)) {
-      const pendientes = await this.prisma.solicitudreunion.count({
-        where: {
-          estaActivo: 1,
-          estadoSolicitud: 'PENDIENTE',
-          empresaEventorReceptora_id: eeId,
-        },
-      });
-      return {
-        respuesta: pendientes > 0
-          ? `Tienes ${pendientes} solicitud(es) de reunión recibida(s) pendiente(s) de responder. Revísalas en la sección Solicitudes.`
-          : 'No tienes solicitudes de reunión recibidas pendientes de responder.',
-      };
-    }
-
     // ── cupos / participantes ────────────────────────────────────────────────
     if (esEncargado && /cupo|participante|slot|espacio/i.test(msg)) {
       const ee = await this.prisma.empresaevento.findUnique({ where: { id: eeId } });
@@ -7162,13 +7214,20 @@ export class AppController implements OnModuleInit {
     }
 
     // ── ayuda / comando no reconocido ────────────────────────────────────────
-    if (!esEncargado) return menuParticipante();
+    const textoOriginal = mensaje.trim();
+    const esSaludo = !textoOriginal || /^(hola|buen(os|as)?\s*(dias|tardes|noches)?|menu|ayuda|opciones|inicio|hey)\b/.test(msg.trim());
+    const prefijo = esSaludo ? '' : `No entendí "${textoOriginal.length > 60 ? textoOriginal.slice(0, 60) + '…' : textoOriginal}". `;
+    if (!esEncargado) {
+      const m = menuParticipante();
+      return { ...m, respuesta: prefijo + m.respuesta };
+    }
     const opcionesMenuPrincipal = [
       'Agendar una reunión', 'Mi próxima reunión', 'Todas mis reuniones aceptadas',
-      'Mi próxima mesa', 'Fecha y horario del evento', 'Solicitudes pendientes', 'Cupos disponibles',
+      'Mi próxima mesa', 'Solicitudes enviadas', 'Solicitudes recibidas',
+      'Fecha y horario del evento', 'Cupos disponibles',
     ];
     return {
-      respuesta: `Elige una opción:\n${opcionesMenuPrincipal.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
+      respuesta: `${prefijo}Elige una opción:\n${opcionesMenuPrincipal.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
       opciones: opcionesMenuPrincipal,
     };
   }
@@ -7189,10 +7248,12 @@ export class AppController implements OnModuleInit {
     msg: string,
     contexto: any,
     eventoId: number,
-  ): Promise<{ respuesta: string; contexto?: any; opciones?: string[] } | null> {
-    const enFlujo = contexto?.flujo === 'agendar';
-    const quiereAgendar =
-      /(agendar|programar|solicitar|pedir)\s+(una\s+|otra\s+)?reunion/.test(msg) || /reunion con\s+\S+/.test(msg);
+  ): Promise<{ respuesta: string; contexto?: any; opciones?: string[]; sinIndice?: boolean } | null> {
+    // Si a mitad del flujo pide otra cosa del menú, se abandona el agendamiento
+    // y se responde esa consulta (el contexto queda limpio en el cliente).
+    const otraConsulta = /solicitud|enviad|recibid|^menu$|^ayuda$|^inicio$|mis reuniones|proxima reunion|reuniones aceptadas|proxima mesa|cronograma|mapa|cupos|fecha y horario/.test(msg);
+    const enFlujo = contexto?.flujo === 'agendar' && !(otraConsulta && !RE_AGENDAR_REUNION.test(msg));
+    const quiereAgendar = RE_AGENDAR_REUNION.test(msg);
     if (!enFlujo && !quiereAgendar) return null;
 
     const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -7262,21 +7323,26 @@ export class AppController implements OnModuleInit {
       const opcionesHorario = pagina.map((slot) => this.fmtSlotAsistente(slot));
       const opciones = hayMas ? [...opcionesHorario, 'Ver más horarios'] : opcionesHorario;
       return {
-        respuesta: `Estos son los próximos horarios realmente disponibles con ${receptoraNombre}:\n${opcionesHorario.map((opcion, i) => `${i + 1}. ${opcion}`).join('\n')}\n\nElige un número, escribe la hora exacta (ej: "15:00")${hayMas ? ', o "ver más" para otros horarios' : ''}.`,
+        respuesta: `Estos son los próximos horarios disponibles con ${receptoraNombre}:\n${opcionesHorario.map((opcion) => `• ${opcion}`).join('\n')}\n\nToca un horario o escribe una hora (ej: "9", "15" o "15:30") y te muestro las opciones de esa hora${hayMas ? '. También puedes pedir "ver más"' : ''}. Escribe "cancelar" para salir.`,
         contexto: {
           flujo: 'agendar', paso: 'horario', receptoraEeId, receptoraNombre,
           slots: pagina, slotsTodos, horarioOpciones: opciones, paginaInicio, duracionMin,
         },
         opciones,
+        sinIndice: true,
       };
     };
 
     const procesarBusqueda = async (term: string) => {
       const encontradas: any[] = await buscarEmpresas(term);
       if (encontradas.length === 0) {
+        // Se vuelve a mostrar la lista completa para que pueda elegir de ella.
+        const todas: any[] = await buscarEmpresas('');
+        if (!todas.length) return { respuesta: 'No hay otras empresas habilitadas para agendar en este evento.', contexto: null };
         return {
-          respuesta: `No encontré ninguna empresa habilitada que se llame "${term}". Escribe otro nombre o "cancelar".`,
-          contexto: { flujo: 'agendar', paso: 'empresa' },
+          respuesta: `No encontré ninguna empresa que se llame "${term}". Estas son las empresas disponibles:\n${todas.map((e, i) => `${i + 1}. ${e.empresa.nombre}`).join('\n')}\n\nElige un número, escribe el nombre o "cancelar".`,
+          contexto: { flujo: 'agendar', paso: 'empresa', candidatos: todas.map((e) => ({ id: e.id, nombre: e.empresa.nombre, codigo: e.empresa.codigo })) },
+          opciones: todas.map((e) => e.empresa.nombre),
         };
       }
       if (encontradas.length === 1) {
@@ -7294,8 +7360,11 @@ export class AppController implements OnModuleInit {
 
     // ── inicio del flujo ─────────────────────────────────────────────────────
     if (!enFlujo) {
-      const matchCon = msg.match(/reunion con\s+(.+)$/);
-      const term = matchCon?.[1]?.trim();
+      // "agendar con Chuky", "quiero una reunión con X", "agendar X".
+      const term = msg
+        .replace(/[¿?¡!.,]/g, ' ')
+        .replace(/\b(quiero|quisiera|deseo|me gustaria|por favor|porfa|agendar|agenda|programar|solicitar|pedir|crear|hacer|coordinar|nueva|una|otra|reunion(es)?|cita|con|la|el|empresa)\b/g, ' ')
+        .replace(/\s+/g, ' ').trim();
       if (!term) {
         const sugeridas: any[] = await buscarEmpresas('');
         if (sugeridas.length > 0) {
@@ -7332,7 +7401,7 @@ export class AppController implements OnModuleInit {
         if (!elegido) {
           if (isNaN(idx) && msg.trim()) return procesarBusqueda(msg.trim());
           return {
-            respuesta: 'No entendí cuál empresa. Responde con el número de la lista, el nombre exacto, o "cancelar".',
+            respuesta: `No hay una empresa con el número ${msg.trim()}. Elige un número del 1 al ${candidatos.length}, escribe el nombre de la empresa, o "cancelar".`,
             contexto,
             opciones: candidatos.map((c) => c.nombre),
           };
@@ -7375,59 +7444,93 @@ export class AppController implements OnModuleInit {
       const slotsTodos: string[] = contexto.slotsTodos ?? slots;
       const horarioOpciones: string[] = contexto.horarioOpciones ?? [];
       const paginaInicio: number = contexto.paginaInicio ?? 0;
+      const minutosDelDia = (iso: string) => { const [h, m] = horaMinutoBolivia(new Date(iso)).hhmm.split(':').map(Number); return h * 60 + m; };
+      // Muestra una lista concreta de horarios para elegir tocando la opción.
+      const mostrar = (lista: string[], encabezado: string) => {
+        const opciones = lista.map((x) => this.fmtSlotAsistente(x));
+        return {
+          respuesta: `${encabezado}\n${opciones.map((o) => `• ${o}`).join('\n')}\n\nToca el horario que prefieras, escribe otra hora o "cancelar".`,
+          contexto: { ...contexto, slots: lista, horarioOpciones: opciones },
+          opciones,
+          sinIndice: true,
+        };
+      };
 
       if (esPedidoDeMas(msg)) {
+        if (paginaInicio + PAGINA_HORARIOS >= slotsTodos.length)
+          return { respuesta: 'Ya no hay más horarios disponibles. Elige uno de los que te mostré o escribe una hora (ej: "10" o "16:30").', contexto, opciones: horarioOpciones, sinIndice: true };
         return presentarHorarios(contexto.receptoraEeId, contexto.receptoraNombre, paginaInicio + PAGINA_HORARIOS);
       }
 
       let iso: string | undefined;
-
-      // 1) Coincidencia exacta contra la opción mostrada/tocada por el usuario
-      //    (evita el mismatch 12h/24h: comparamos texto contra texto, no contra Date.getHours()).
+      // 1) La opción tocada (texto exacto de la lista mostrada).
       const msgNorm = msg.trim().toLowerCase();
       const exactIdx = horarioOpciones.findIndex((o) => o.toLowerCase() === msgNorm);
       if (exactIdx !== -1 && slots[exactIdx]) iso = slots[exactIdx];
 
-      // 2) Índice numérico de la lista mostrada
+      // 2) Una hora escrita ("9", "15", "5:30", "3 pm"): se buscan TODOS los
+      //    horarios libres de esa hora; si no hay, los más cercanos.
       if (!iso) {
-        const idx = parseInt(msg, 10);
-        if (!isNaN(idx) && slots[idx - 1]) iso = slots[idx - 1];
-      }
-
-      // 3) Último recurso: regex hh:mm, consciente de am/pm. Se busca en TODA la
-      //    disponibilidad, no solo en la página mostrada, para que escribir una
-      //    hora exacta funcione aunque esté fuera de las opciones visibles.
-      if (!iso) {
-        const m = msg.match(/(\d{1,2})[:.](\d{2})\s*(a\.?\s*m\.?|p\.?\s*m\.?)?/i);
-        if (m) {
-          let hh = parseInt(m[1], 10);
-          const mm = m[2];
-          const ampm = m[3]?.toLowerCase().replace(/[.\s]/g, '');
-          if (ampm === 'pm' && hh < 12) hh += 12;
-          if (ampm === 'am' && hh === 12) hh = 0;
-          const hhmm = `${String(hh).padStart(2, '0')}:${mm}`;
-          iso = slotsTodos.find((s) => horaMinutoBolivia(new Date(s)).hhmm === hhmm);
+        // Día opcional: "lunes 15", "13/09 15", "el martes a las 10".
+        const DIAS: Record<string, string> = { lun: 'lun', mar: 'mar', mie: 'mie', jue: 'jue', vie: 'vie', sab: 'sab', dom: 'dom' };
+        const diaSemana = msg.match(/\b(lun|mar|mie|jue|vie|sab|dom)[a-z]*\b/)?.[1];
+        const fechaDm = msg.match(/\b(\d{1,2})\/(\d{1,2})\b/);
+        const textoHora = msg.replace(/\b(\d{1,2})\/(\d{1,2})\b/, ' ').replace(/\b(lun|mar|mie|jue|vie|sab|dom)[a-z]*\b/, ' ').trim();
+        const etiquetaDia = (x: string) => this.fmtSlotAsistente(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const delDia = (x: string) => {
+          const et = etiquetaDia(x);
+          if (diaSemana && !et.startsWith(DIAS[diaSemana])) return false;
+          if (fechaDm && !et.includes(`${fechaDm[1].padStart(2, '0')}/${fechaDm[2].padStart(2, '0')}`)) return false;
+          return true;
+        };
+        const NOMBRE_DIA: Record<string, string> = { lun: 'lunes', mar: 'martes', mie: 'miércoles', jue: 'jueves', vie: 'viernes', sab: 'sábado', dom: 'domingo' };
+        const textoDia = fechaDm ? ` el ${fechaDm[1].padStart(2, '0')}/${fechaDm[2].padStart(2, '0')}` : diaSemana ? ` el ${NOMBRE_DIA[diaSemana]}` : '';
+        if ((diaSemana || fechaDm) && !textoHora) {
+          const deEseDia = slotsTodos.filter(delDia);
+          if (!deEseDia.length) return { respuesta: `No hay horarios libres${textoDia} con ${contexto.receptoraNombre}. Prueba otro día o escribe una hora.`, contexto, opciones: horarioOpciones, sinIndice: true };
+          return mostrar(deEseDia.slice(0, 12), `Horarios disponibles${textoDia} con ${contexto.receptoraNombre}${deEseDia.length > 12 ? ` (${deEseDia.length} en total; te muestro los primeros 12, escribe también una hora para filtrar, ej: "${diaSemana ?? fechaDm![0]} 15")` : ''}:`);
+        }
+        const pedida = parsearHoraEscrita(textoHora || msg);
+        if (!pedida) {
+          return {
+            respuesta: 'No reconocí ese horario. Toca una opción o escribe una hora, por ejemplo "9", "15", "15:30" o "3 pm".',
+            contexto, opciones: horarioOpciones, sinIndice: true,
+          };
+        }
+        const coinciden = slotsTodos.filter((x) => {
+          if (!delDia(x)) return false;
+          const t = minutosDelDia(x);
+          return pedida.horas.includes(Math.floor(t / 60)) && (pedida.minutos == null || t % 60 === pedida.minutos);
+        });
+        if (coinciden.length === 1 && pedida.minutos != null) iso = coinciden[0];
+        else if (coinciden.length) {
+          const rango = pedida.minutos != null ? `a las ${pedida.texto}` : `a las ${pedida.horas.map((h) => `${h}:xx`).join(' o ')}`;
+          const extra = coinciden.length > 12 ? ` (${coinciden.length} en total; te muestro los primeros 12. Para otro día escribe también el día, ej: "lunes ${pedida.texto}" o "13/09 ${pedida.texto}")` : '';
+          return mostrar(coinciden.slice(0, 12), `Horarios disponibles${textoDia} con ${contexto.receptoraNombre} ${rango}${extra}:`);
+        } else {
+          const objetivos = pedida.horas.map((h) => h * 60 + (pedida.minutos ?? 0));
+          const base = slotsTodos.filter(delDia).length ? slotsTodos.filter(delDia) : slotsTodos;
+          const cercanos = [...base]
+            .sort((a, b) => Math.min(...objetivos.map((o) => Math.abs(minutosDelDia(a) - o))) - Math.min(...objetivos.map((o) => Math.abs(minutosDelDia(b) - o))) || a.localeCompare(b))
+            .slice(0, 6)
+            .sort((a, b) => a.localeCompare(b));
+          if (!cercanos.length) return { respuesta: 'Ya no quedan horarios libres con esta empresa.', contexto: null };
+          return mostrar(cercanos, `No hay horarios libres${textoDia} a las ${pedida.texto} con ${contexto.receptoraNombre}. Los más cercanos son:`);
         }
       }
 
-      if (!iso) {
-        return {
-          respuesta: 'No reconocí ese horario. Responde con el número de la lista, escribe la hora exacta (ej: "15:00"), o toca una opción.',
-          contexto,
-          opciones: horarioOpciones,
-        };
-      }
       return {
-        respuesta: `Perfecto: ${this.fmtSlotAsistente(iso)} con ${contexto.receptoraNombre}. ¿La reunión será presencial o virtual?`,
+        respuesta: `Perfecto: ${this.fmtSlotAsistente(iso!)} con ${contexto.receptoraNombre}. ¿La reunión será presencial o virtual?`,
         contexto: { ...contexto, paso: 'tipo', inicio: iso },
         opciones: ['Presencial', 'Virtual'],
       };
     }
 
     if (paso === 'tipo') {
-      const tipo = /virtual/.test(msg) ? 'VIRTUAL' : /presencial/.test(msg) ? 'PRESENCIAL' : null;
+      const tipo = /virtual|online|en linea|videollamada|zoom|meet|remot/.test(msg) ? 'VIRTUAL'
+        : /presencial|en persona|fisic|cara a cara/.test(msg) ? 'PRESENCIAL' : null;
       if (!tipo) {
-        return { respuesta: '¿La reunión será presencial o virtual?', contexto, opciones: ['Presencial', 'Virtual'] };
+        return { respuesta: 'Toca "Presencial" o "Virtual" (también puedes escribir 1 o 2), o "cancelar".', contexto, opciones: ['Presencial', 'Virtual'] };
       }
       // Una reunión virtual no usa mesa física: se salta directo a confirmar.
       if (tipo === 'VIRTUAL') {
@@ -7437,86 +7540,56 @@ export class AppController implements OnModuleInit {
           opciones: ['Sí, enviar', 'No, cancelar'],
         };
       }
-      // Una reunión presencial sí se controla desde una mesa del evento.
-      const PAGINA_MESAS = 8;
-      const AUTOMATICA = 'Cualquiera / Automática';
       const finDate = new Date(new Date(contexto.inicio).getTime() + (Number(contexto.duracionMin) || 20) * 60000);
       const mesasDisp: any[] = await this.getMesasDisponiblesEmpresa(contexto.inicio, finDate.toISOString());
-      const mesasTodas = mesasDisp.map((m: any) => ({ id: m.id, numeroMesa: m.numeroMesa }));
-      const tipoTexto = 'Presencial';
-
+      const mesasTodas = mesasDisp.map((m: any) => ({ id: m.id, numeroMesa: m.numeroMesa })).sort((a, b) => a.numeroMesa - b.numeroMesa);
       if (mesasTodas.length === 0) {
         return {
-          respuesta: `No encontré mesas libres para ese horario en este momento, pero puedo intentar asignarte una automáticamente al confirmar.\n\nResumen de tu solicitud:\n• Empresa: ${contexto.receptoraNombre}\n• Horario: ${this.fmtSlotAsistente(contexto.inicio)}\n• Tipo: ${tipoTexto}\n• Mesa: se asignará automáticamente\n\n¿Envío la solicitud?`,
+          respuesta: `No encontré mesas libres para ese horario en este momento, pero puedo intentar asignarte una automáticamente al confirmar.\n\nResumen de tu solicitud:\n• Empresa: ${contexto.receptoraNombre}\n• Horario: ${this.fmtSlotAsistente(contexto.inicio)}\n• Tipo: Presencial\n• Mesa: se asignará automáticamente\n\n¿Envío la solicitud?`,
           contexto: { ...contexto, paso: 'confirmar', tipo, mesaId: null },
           opciones: ['Sí, enviar', 'No, cancelar'],
         };
       }
-      const pagina = mesasTodas.slice(0, PAGINA_MESAS);
-      const hayMas = mesasTodas.length > PAGINA_MESAS;
-      const mesaOpciones = [...pagina.map((m) => `Mesa ${m.numeroMesa}`), ...(hayMas ? ['Ver más mesas'] : []), AUTOMATICA];
+      // Todas las mesas libres en una sola lista: el número que se escribe es
+      // el NÚMERO DE MESA (no la posición en la lista).
+      const mesaOpciones = [MESA_AUTOMATICA, ...mesasTodas.map((m) => `Mesa ${m.numeroMesa}`)];
       return {
-        respuesta: `¿En qué mesa prefieres la reunión ${tipoTexto.toLowerCase()}?\n${mesaOpciones.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
-        contexto: { ...contexto, paso: 'mesa', tipo, mesasTodas, mesaPaginaInicio: 0, mesaOpciones },
+        respuesta: `¿En qué mesa prefieres la reunión? Mesas libres a esa hora: ${mesasTodas.map((m) => m.numeroMesa).join(', ')}.\n\nToca una mesa o escribe su número (ej: "${mesasTodas[0].numeroMesa}" o "mesa ${mesasTodas[0].numeroMesa}"). Si te da igual, elige "${MESA_AUTOMATICA}".`,
+        contexto: { ...contexto, paso: 'mesa', tipo, mesasTodas, mesaOpciones },
         opciones: mesaOpciones,
+        sinIndice: true,
       };
     }
 
     if (paso === 'mesa') {
-      const PAGINA_MESAS = 8;
-      const AUTOMATICA = 'Cualquiera / Automática';
       const mesasTodas: { id: number; numeroMesa: number }[] = contexto.mesasTodas ?? contexto.mesas ?? [];
-      const mesaOpciones: string[] = contexto.mesaOpciones ?? [];
-      const mesaPaginaInicio: number = contexto.mesaPaginaInicio ?? 0;
+      const mesaOpciones: string[] = contexto.mesaOpciones ?? [MESA_AUTOMATICA, ...mesasTodas.map((m) => `Mesa ${m.numeroMesa}`)];
+      const libres = mesasTodas.map((m) => m.numeroMesa).join(', ');
+      const repetir = (texto: string) => ({ respuesta: texto, contexto: { ...contexto, mesaOpciones }, opciones: mesaOpciones, sinIndice: true });
 
-      if (esPedidoDeMas(msg)) {
-        const siguienteInicio = mesaPaginaInicio + PAGINA_MESAS;
-        const pagina = mesasTodas.slice(siguienteInicio, siguienteInicio + PAGINA_MESAS);
-        const hayMas = siguienteInicio + PAGINA_MESAS < mesasTodas.length;
-        const nuevasOpciones = [...pagina.map((m) => `Mesa ${m.numeroMesa}`), ...(hayMas ? ['Ver más mesas'] : []), AUTOMATICA];
-        return {
-          respuesta: `Más mesas disponibles:\n${nuevasOpciones.map((o, i) => `${i + 1}. ${o}`).join('\n')}`,
-          contexto: { ...contexto, mesaPaginaInicio: siguienteInicio, mesaOpciones: nuevasOpciones },
-          opciones: nuevasOpciones,
-        };
-      }
-
-      let elegidoIdx: number | undefined;
-
-      // 1) Coincidencia exacta contra la opción mostrada/tocada
-      const msgNorm = msg.trim().toLowerCase();
-      const exactIdx = mesaOpciones.findIndex((o) => o.toLowerCase() === msgNorm);
-      if (exactIdx !== -1) elegidoIdx = exactIdx;
-
-      // 2) Índice numérico de la lista mostrada
-      if (elegidoIdx === undefined) {
-        const idx = parseInt(msg, 10);
-        if (!isNaN(idx) && mesaOpciones[idx - 1]) elegidoIdx = idx - 1;
-      }
-
-      // 3) Último recurso: "mesa N" (busca en TODA la lista, no solo la página
-      //    mostrada) o "automática/cualquiera" en texto libre.
       let mesaId: number | null | undefined;
-      if (elegidoIdx !== undefined) {
-        mesaId = mesaOpciones[elegidoIdx] === AUTOMATICA ? null : mesasTodas.find((m) => `Mesa ${m.numeroMesa}` === mesaOpciones[elegidoIdx])?.id;
-      } else if (/automat|cualquiera/i.test(msg)) {
-        mesaId = null;
-      } else {
-        const m = msg.match(/mesa\s*(\d+)/i);
-        if (m) mesaId = mesasTodas.find((x) => x.numeroMesa === parseInt(m[1], 10))?.id;
-      }
-
-      if (mesaId === undefined) {
-        return {
-          respuesta: 'No reconocí esa mesa. Responde con el número de la lista, escribe "mesa N", o "ver más" para otras opciones.',
-          contexto,
-          opciones: mesaOpciones,
-        };
+      if (/automat|cualquiera|me da igual|indistinto/i.test(msg)) mesaId = null;
+      else {
+        const numero = msg.match(/(\d+)/)?.[1];
+        if (!numero) {
+          if (esPedidoDeMas(msg)) return repetir(`Estas son todas las mesas libres a esa hora: ${libres}. Toca una o escribe su número.`);
+          return repetir(`No reconocí esa mesa. Escribe el número de mesa (mesas libres: ${libres}) o elige "${MESA_AUTOMATICA}".`);
+        }
+        const n = Number(numero);
+        const libre = mesasTodas.find((m) => m.numeroMesa === n);
+        if (libre) mesaId = libre.id;
+        else {
+          const evInsc = await this.prisma.empresaevento.findUnique({ where: { id: eeId }, select: { evento_id: true } });
+          const existe = await this.prisma.mesa.findFirst({ where: { evento_id: evInsc?.evento_id ?? eventoId, numeroMesa: n, estaActivo: 1 }, select: { estaHabilitada: true } });
+          if (!existe) return repetir(`El evento no tiene una Mesa ${n}. Mesas libres a esa hora: ${libres}.`);
+          return repetir(existe.estaHabilitada === 1
+            ? `La Mesa ${n} ya está ocupada a esa hora. Mesas libres: ${libres}.`
+            : `La Mesa ${n} no está habilitada. Mesas libres: ${libres}.`);
+        }
       }
       const mesaTexto = mesaId === null ? 'se asignará automáticamente' : `Mesa ${mesasTodas.find((m) => m.id === mesaId)?.numeroMesa}`;
-      const tipoTexto = contexto.tipo === 'VIRTUAL' ? 'Virtual' : 'Presencial';
       return {
-        respuesta: `Resumen de tu solicitud:\n• Empresa: ${contexto.receptoraNombre}\n• Horario: ${this.fmtSlotAsistente(contexto.inicio)}\n• Tipo: ${tipoTexto}\n• Mesa: ${mesaTexto}\n\n¿Envío la solicitud?`,
+        respuesta: `Resumen de tu solicitud:\n• Empresa: ${contexto.receptoraNombre}\n• Horario: ${this.fmtSlotAsistente(contexto.inicio)}\n• Tipo: Presencial\n• Mesa: ${mesaTexto}\n\n¿Envío la solicitud?`,
         contexto: { ...contexto, paso: 'confirmar', mesaId },
         opciones: ['Sí, enviar', 'No, cancelar'],
       };
@@ -7526,7 +7599,7 @@ export class AppController implements OnModuleInit {
       if (/(^|\s)no(\s|$|,)/.test(msg) || /cancelar/.test(msg)) {
         return { respuesta: 'Solicitud cancelada. ¿Te ayudo con algo más?', contexto: null };
       }
-      if (!/(^|\s)(si|sii+|confirmo|enviar|dale|ok|listo)(\s|$|,)/.test(msg)) {
+      if (!/(^|\s)(si|sii+|confirmo|enviar|enviala|adelante|dale|ok|listo)(\s|$|,)/.test(msg)) {
         return { respuesta: 'Responde "sí" para enviar la solicitud o "no" para cancelar.', contexto, opciones: ['Sí, enviar', 'No, cancelar'] };
       }
       const iniDate = new Date(contexto.inicio);

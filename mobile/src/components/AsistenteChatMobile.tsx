@@ -17,8 +17,9 @@ const SUGERENCIAS = [
   'Mi próxima reunión',
   'Todas mis reuniones aceptadas',
   'Mi próxima mesa',
+  'Solicitudes enviadas',
+  'Solicitudes recibidas',
   'Fecha y horario del evento',
-  'Solicitudes pendientes',
   'Cupos disponibles',
 ];
 
@@ -50,6 +51,9 @@ interface Msg {
   text: string;
   imageUrl?: string;
   opciones?: string[];
+  // Si es true, un número escrito NO se toma como posición en la lista
+  // (p. ej. "15" es una hora o "3" es la Mesa 3).
+  sinIndice?: boolean;
   reuniones?: ReunionCard[];
 }
 
@@ -144,7 +148,7 @@ export default function AsistenteChatModal({ visible, onClose }: { visible: bool
       const escrito = texto.trim();
       const ultimoMensaje = msgs[msgs.length - 1];
       const ultimasOpciones = ultimoMensaje?.role === 'bot' ? ultimoMensaje.opciones : undefined;
-      const indice = /^\d+$/.test(escrito) ? Number(escrito) - 1 : -1;
+      const indice = /^\d+$/.test(escrito) && !(ultimoMensaje?.role === 'bot' && ultimoMensaje.sinIndice) ? Number(escrito) - 1 : -1;
       const t = indice >= 0 && ultimasOpciones?.[indice] ? ultimasOpciones[indice] : escrito;
       if (!t || loading) return;
       if (!eeId) {
@@ -167,6 +171,7 @@ export default function AsistenteChatModal({ visible, onClose }: { visible: bool
         setMsgs((prev) => [...prev, {
           role: 'bot', text: data.respuesta, imageUrl: data.imageUrl, reuniones: data.reuniones,
           opciones: data.opciones?.length ? data.opciones : (sigueFlujo ? undefined : menu),
+          sinIndice: Boolean(data.sinIndice && data.opciones?.length),
         }]);
       } catch {
         setMsgs((prev) => [...prev, { role: 'bot', text: 'Lo siento, no pude conectarme. Intenta de nuevo.' }]);
