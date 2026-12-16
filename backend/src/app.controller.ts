@@ -4358,9 +4358,11 @@ export class AppController implements OnModuleInit {
 
   private async resumenImpactoEvento(evento: any) {
     const reunionOperativa = this.filtroReunionOperativa(evento);
-    const [inscripciones, reuniones, resultados, asistencias] = await Promise.all([
+    const [inscripciones, reuniones, resultados, asistenciasTodas] = await Promise.all([
+      // Ranking e impacto miden la rueda de negocios: los usuarios foro no
+      // agendan reuniones, así que se excluyen (tienen su propia sección).
       this.prisma.empresaevento.findMany({
-        where: { evento_id: evento.id, estaActivo: 1 },
+        where: { evento_id: evento.id, estaActivo: 1, empresa_usuario: { none: { usuario: { rolEvento: 'FORO' } } } },
         select: {
           id: true,
           empresa: { select: { nombre: true, codigo: true } },
@@ -4392,6 +4394,9 @@ export class AppController implements OnModuleInit {
         },
       }),
     ]);
+
+    const idsEmpresas = new Set(inscripciones.map((ee) => ee.id));
+    const asistencias = asistenciasTodas.filter((a) => idsEmpresas.has(a.empresa_usuario.empresaevento_id));
 
     const empresas = new Map<number, any>();
     for (const ee of inscripciones) {
