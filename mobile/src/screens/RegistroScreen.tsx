@@ -10,7 +10,7 @@ import { StatusBar } from 'expo-status-bar';
 // y el encabezado quedaba bajo la barra de estado.
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { API_URL } from '../utils/userStore';
-import { LIMITES, correoValido, validarNombreEmpresa, limpiarEspacios, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE } from '../utils/validaciones';
+import { LIMITES, correoValido, validarNombreEmpresa, limpiarEspacios, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE, validarCargo } from '../utils/validaciones';
 import { dialDePais, validarTelefonoCompleto } from '../utils/telefono';
 import { SOUTH_AMERICA } from '../constants/paises';
 import TelefonoInput from '../components/TelefonoInput';
@@ -319,7 +319,8 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
     if (errRespApellido) return errRespApellido;
     if (!responsable.correo.trim()) return 'El correo del responsable es requerido.';
     if (!correoValido(responsable.correo)) return 'El correo del responsable no es válido.';
-    if (!responsable.cargo.trim()) return 'El cargo del responsable es requerido.';
+    const errCargoR = validarCargo(responsable.cargo, 'El cargo del responsable');
+    if (errCargoR) return errCargoR;
     if (!responsable.telefono.trim()) return 'El teléfono del responsable es requerido.';
     if (!validTel(responsable.telefono)) return 'El teléfono del responsable no es válido. Usa solo dígitos, espacios, +, - o ().';
     for (const [i, p] of adicionales.entries()) {
@@ -330,6 +331,8 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
       if (errNom) return errNom;
       const errApe = validarNombrePersona(p.apellido, `El apellido del participante ${i + 2}`);
       if (errApe) return errApe;
+      const errCargoP = validarCargo(p.cargo, `El cargo del participante ${i + 2}`);
+      if (errCargoP) return errCargoP;
       if (!validTel(p.telefono)) return `El teléfono del participante adicional ${i + 2} no es válido.`;
     }
     return null;
@@ -631,6 +634,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
 
               <Field label="Correo corporativo *">
                 <TextInput style={inp} value={correoEmpresa} onChangeText={setCorreoEmpresa} placeholder="contacto@empresa.com" placeholderTextColor="#9ca3af" keyboardType="email-address" autoCapitalize="none" />
+                <Text style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>Recibirá una copia de todos los avisos de la inscripción y servirá para inscribirse en próximas ediciones.</Text>
               </Field>
 
               <Field label="Teléfono / WhatsApp *">
@@ -962,7 +966,8 @@ function RegistroForoScreen({ navigation }: any) {
     if (!correoValido(correo)) return showModal('warning', 'Falta un dato', 'Escribe un correo válido.');
     const errTel = validarTelefonoCompleto(telefono, 'Tu teléfono');
     if (errTel) return showModal('warning', 'Falta un dato', errTel);
-    if (profesion.trim() && !REGEX_TEXTO_LIBRE.test(profesion.trim())) return showModal('warning', 'Revisa tus datos', 'La profesión solo puede contener letras, números y . , - / ( ).');
+    const errProf = validarCargo(profesion, 'La profesión u ocupación', false);
+    if (errProf) return showModal('warning', 'Revisa tus datos', errProf);
     if (institucion.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(institucion.trim())) return showModal('warning', 'Falta un dato', 'Escribe tu institución u organización (letras, números y . , & - / ( )).');
     if (!comprobanteUrl) return showModal('warning', 'Falta el comprobante', 'Sube tu comprobante de pago para completar el registro.');
     if (submittingRef.current) return;
@@ -1143,7 +1148,7 @@ function SelectorTipoRegistro({ onElegir, onLogin, onReinscripcion }: { onElegir
         <TouchableOpacity onPress={onReinscripcion} activeOpacity={0.85}
           style={{ marginTop: 14, borderWidth: 1, borderColor: '#cfe7c9', backgroundColor: '#f3faf1', borderRadius: 16, padding: 14, alignItems: 'center' }}>
           <Text style={{ fontSize: 14, fontWeight: '800', color: '#2f7a27' }}>¿Ya fuiste parte de una edición anterior?</Text>
-          <Text style={{ fontSize: 12, color: '#4b7f44', marginTop: 2 }}>Inscríbete sin volver a llenar los datos →</Text>
+          <Text style={{ fontSize: 12, color: '#4b7f44', marginTop: 2 }}>Usa el correo corporativo y no vuelvas a llenar los datos →</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={onLogin} style={{ marginTop: 26, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 8, paddingHorizontal: 12 }}>
           <ChevronLeft size={16} color="#6b7280" />

@@ -17,7 +17,7 @@ import Modal, { useModal } from "@/components/ui/Modal";
 import ImagenLightbox from "@/components/ui/ImagenLightbox";
 import TelefonoInput from "@/components/TelefonoInput";
 import AvisoInscripcionCerrada, { estadoInscripcion } from "@/components/AvisoInscripcionCerrada";
-import { correoValido, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE } from "@/lib/validaciones";
+import { correoValido, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE, validarCargo } from "@/lib/validaciones";
 import { validarTelefonoCompleto } from "@/lib/telefono";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3334";
@@ -104,7 +104,7 @@ export default function ReinscripcionPage() {
 
   /* ── Paso 1: pedir código ─────────────────────────────────── */
   const pedirCodigo = () => {
-    if (!correoValido(correo)) return showModal("warning", "Correo no válido", "Escribe el correo con el que participaste antes (por ejemplo nombre@empresa.com).");
+    if (!correoValido(correo)) return showModal("warning", "Correo no válido", "Escribe el correo corporativo de la empresa (por ejemplo contacto@empresa.com).");
     return llamar(async () => {
       await post("/public/reinscripcion/codigo", { correo });
       setCodigo(""); setEsperaReenvio(60); setPaso("codigo");
@@ -170,7 +170,7 @@ export default function ReinscripcionPage() {
         || validarNombrePersona(p.apellidoPaterno, "Tu apellido paterno")
         || (p.apellidoMaterno.trim() ? validarNombrePersona(p.apellidoMaterno, "Tu apellido materno") : null)
         || validarTelefonoCompleto(p.telefono, "Tu teléfono")
-        || (profesion.trim() && !REGEX_TEXTO_LIBRE.test(profesion.trim()) ? "La profesión solo puede contener letras, números y . , - / ( )." : null)
+        || validarCargo(profesion, "La profesión u ocupación", false)
         || (institucion.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(institucion.trim()) ? "Escribe tu institución u organización." : null);
     }
     if (incluidas.length === 0) return "Selecciona al menos al encargado de la empresa.";
@@ -182,7 +182,7 @@ export default function ReinscripcionPage() {
       const err = validarNombrePersona(p.nombres, `Los nombres de ${quien}`)
         || validarNombrePersona(p.apellidoPaterno, `El apellido paterno de ${quien}`)
         || (p.apellidoMaterno.trim() ? validarNombrePersona(p.apellidoMaterno, `El apellido materno de ${quien}`) : null)
-        || (p.cargo.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(p.cargo.trim()) ? `Escribe el cargo de ${quien}.` : null)
+        || validarCargo(p.cargo, `El cargo de ${quien}`)
         || (!correoValido(p.correo) ? `El correo de ${quien} no es válido.` : null)
         || validarTelefonoCompleto(p.telefono, `El teléfono de ${quien}`);
       if (err) return err;
@@ -306,14 +306,14 @@ export default function ReinscripcionPage() {
 
         {paso === "correo" && (
           <section className="bg-white rounded-2xl border border-gray-100 p-6 shadow-sm">
-            <label className="block text-sm font-semibold text-gray-700 mb-1.5">Correo con el que participaste *</label>
+            <label className="block text-sm font-semibold text-gray-700 mb-1.5">Correo corporativo de la empresa *</label>
             <div className="relative">
               <Mail className="absolute left-3.5 top-3.5 w-4 h-4 text-gray-400" />
               <input value={correo} onChange={(e) => setCorreo(sinEspacios(e.target.value).toLowerCase())} type="email" maxLength={105} autoComplete="email"
                 onKeyDown={(e) => { if (e.key === "Enter") pedirCodigo(); }}
-                className={`${input} pl-10`} placeholder="correo de la empresa o del encargado" />
+                className={`${input} pl-10`} placeholder="contacto@empresa.com" />
             </div>
-            <p className="text-xs text-gray-400 mt-2">Puede ser el correo corporativo de la empresa o el de cualquier persona que participó. Te enviaremos un código para confirmar que es tuyo.</p>
+            <p className="text-xs text-gray-400 mt-2">Usa el correo corporativo con el que la empresa se registró antes: ahí llegarán el código y todos los avisos de la inscripción. Si participaste en el Foro, usa tu correo de inscripción.</p>
             <button onClick={pedirCodigo} disabled={ocupado}
               className="mt-6 w-full bg-[#449D3A] text-white font-semibold py-3.5 rounded-xl hover:bg-[#367d2e] disabled:opacity-60">
               {ocupado ? "Buscando..." : "Buscar mi participación"}
@@ -475,7 +475,7 @@ export default function ReinscripcionPage() {
             <div className="w-16 h-16 bg-green-50 rounded-full flex items-center justify-center mx-auto mb-5"><CheckCircle2 className="w-8 h-8 text-[#449D3A]" /></div>
             <h2 className="text-xl font-extrabold text-gray-900 mb-2">¡Inscripción recibida!</h2>
             <p className="text-sm text-gray-500 max-w-md mx-auto mb-6">
-              Verificaremos tu comprobante y te avisaremos por correo cuando la inscripción esté aprobada. Si ya tenías cuenta, seguirás usando tu misma contraseña.
+              Verificaremos tu comprobante y avisaremos al correo corporativo y al encargado cuando la inscripción esté aprobada. Si ya tenías cuenta, seguirás usando tu misma contraseña.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
               {resultado?.empresaeventoId && resultado?.seguimientoToken && (

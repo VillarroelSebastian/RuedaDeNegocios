@@ -1,7 +1,7 @@
 // Validación del alta directa de empresa (admin). Mismas reglas que el
 // registro público y que el backend (registroPublico). Copia idéntica en
 // web/src/lib/validarAltaEmpresa.ts (solo cambian los imports).
-import { correoValido, validarNombreEmpresa, validarNombrePersona, REGEX_TEXTO_LIBRE } from "./validaciones";
+import { correoValido, validarNombreEmpresa, validarNombrePersona, validarCargo } from "./validaciones";
 import { validarTelefonoCompleto } from "./telefono";
 import { OTRO } from "../constants/rubros";
 
@@ -82,9 +82,7 @@ export function validarAltaEmpresa(d: {
     const n = validarNombrePersona(p.nombres, `El nombre ${quien}`); if (n) e[k("nombres")] = n;
     const a = validarNombrePersona(p.apellidoPaterno, `El apellido paterno ${quien}`); if (a) e[k("apellidoPaterno")] = a;
     if (p.apellidoMaterno.trim()) { const m = validarNombrePersona(p.apellidoMaterno, `El apellido materno ${quien}`); if (m) e[k("apellidoMaterno")] = m; }
-    const cargo = p.cargo.trim();
-    if (cargo.length < 2) e[k("cargo")] = `El cargo ${quien} es obligatorio.`;
-    else if (cargo.length > L.cargo || !REGEX_TEXTO_LIBRE.test(cargo)) e[k("cargo")] = `El cargo ${quien} admite hasta ${L.cargo} caracteres, sin símbolos especiales.`;
+    const c = validarCargo(p.cargo, `El cargo ${quien}`, true, L.cargo); if (c) e[k("cargo")] = c;
     const correo = p.correo.trim().toLowerCase();
     if (!correo) e[k("correo")] = `El correo ${quien} es obligatorio.`;
     else if (correo.length > L.correo || !correoValido(correo)) e[k("correo")] = `El correo ${quien} no es válido.`;

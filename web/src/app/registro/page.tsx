@@ -10,7 +10,7 @@ import {
   AlertCircle, X, Check, RefreshCw, UserPlus, Briefcase, Mail, Phone, GraduationCap,
 } from "lucide-react";
 
-import { LIMITES, correoValido, validarNombreEmpresa, limpiarEspacios, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE } from "@/lib/validaciones";
+import { LIMITES, correoValido, validarNombreEmpresa, limpiarEspacios, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE, validarCargo } from "@/lib/validaciones";
 import { dialDePais, validarTelefonoCompleto } from "@/lib/telefono";
 import TelefonoInput from "@/components/TelefonoInput";
 import { RUBROS, RUBROS_CON_OTRO, OTRO } from "@/lib/rubros";
@@ -340,7 +340,8 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
       const errApeM = validarNombrePersona(responsable.apellidoMaterno, "El apellido materno del responsable");
       if (errApeM) return errApeM;
     }
-    if (!responsable.cargo.trim()) return "El cargo del responsable es obligatorio.";
+    const errCargoR = validarCargo(responsable.cargo, "El cargo del responsable");
+    if (errCargoR) return errCargoR;
     if (!responsable.correo.trim()) return "El correo del responsable es obligatorio.";
     if (!correoValido(responsable.correo)) return "El correo del responsable no es válido.";
     if (!responsable.telefono.trim()) return "El teléfono del responsable es obligatorio.";
@@ -352,7 +353,8 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
       if (errN) return errN;
       const errA = validarNombrePersona(p.apellidoPaterno, `El apellido paterno del participante ${i + 2}`);
       if (errA) return errA;
-      if (!p.cargo.trim()) return `El cargo del participante ${i + 2} es obligatorio.`;
+      const errCargoP = validarCargo(p.cargo, `El cargo del participante ${i + 2}`);
+      if (errCargoP) return errCargoP;
       if (!p.correo.trim()) return `El correo del participante ${i + 2} es obligatorio.`;
       if (!correoValido(p.correo)) return `El correo del participante ${i + 2} no es válido.`;
       if (!p.telefono.trim()) return `El teléfono del participante ${i + 2} es obligatorio.`;
@@ -595,6 +597,7 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
                     className={`${inputCls} ${correoError ? "border-red-400 focus:border-red-400 focus:ring-red-200" : ""}`}
                     placeholder="contacto@empresa.com"
                   />
+                  <p className="text-xs text-gray-400 mt-1">Recibirá una copia de todos los avisos de la inscripción y servirá para inscribirse en próximas ediciones.</p>
                   {checkingCorreo && <p className="text-xs text-gray-400 mt-1">Verificando...</p>}
                   {correoError && (
                     <div className="flex items-start gap-2 mt-2 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
@@ -1177,7 +1180,8 @@ function RegistroForoPage({ onVolver }: { onVolver: () => void }) {
     if (!correoValido(correo)) return showModal("error", "Falta un dato", "Escribe un correo válido (por ejemplo nombre@dominio.com).");
     const errTel = validarTelefonoCompleto(telefono, "Tu teléfono");
     if (errTel) return showModal("error", "Falta un dato", errTel);
-    if (profesion.trim() && !REGEX_TEXTO_LIBRE.test(profesion.trim())) return showModal("error", "Revisa tus datos", "La profesión solo puede contener letras, números y . , - / ( ).");
+    const errProf = validarCargo(profesion, "La profesión u ocupación", false);
+    if (errProf) return showModal("error", "Revisa tus datos", errProf);
     if (institucion.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(institucion.trim())) return showModal("error", "Falta un dato", "Escribe tu institución u organización (letras, números y . , & - / ( )).");
     if (!urlComprobante) return showModal("error", "Falta el comprobante", "Sube tu comprobante de pago para completar el registro.");
     if (submittingRef.current) return;
@@ -1380,7 +1384,7 @@ function SelectorTipoRegistro({ onElegir }: { onElegir: (tipo: "empresa" | "foro
       <Link href="/reinscripcion"
         className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 rounded-2xl border border-[#cfe7c9] bg-[#f3faf1] px-4 py-4 text-sm text-[#2f7a27] hover:bg-[#e8f5e4]">
         <span className="font-bold">¿Ya fuiste parte de una edición anterior?</span>
-        <span className="text-xs">Inscríbete sin volver a llenar los datos →</span>
+        <span className="text-xs">Usa el correo corporativo y no vuelvas a llenar los datos →</span>
       </Link>
       <div className="mt-8 text-center">
         <Link href="/auth/login" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-500 hover:text-[#449D3A]">

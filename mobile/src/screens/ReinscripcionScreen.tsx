@@ -15,7 +15,7 @@ import { API_URL } from '../utils/userStore';
 import { useModal } from '../components/AppModal';
 import TelefonoInput from '../components/TelefonoInput';
 import AvisoInscripcionCerrada, { estadoInscripcion } from '../components/AvisoInscripcionCerrada';
-import { correoValido, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE } from '../utils/validaciones';
+import { correoValido, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE, validarCargo } from '../utils/validaciones';
 import { validarTelefonoCompleto } from '../utils/telefono';
 
 const GREEN = '#449D3A';
@@ -85,7 +85,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
   };
 
   const pedirCodigo = () => {
-    if (!correoValido(correo)) return aviso('warning', 'Correo no válido', 'Escribe el correo con el que participaste antes.');
+    if (!correoValido(correo)) return aviso('warning', 'Correo no válido', 'Escribe el correo corporativo de la empresa.');
     llamar(async () => {
       await post('/public/reinscripcion/codigo', { correo });
       setCodigo(''); setEspera(60); setPaso('codigo');
@@ -136,7 +136,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
         || validarNombrePersona(p.apellidoPaterno, 'Tu apellido paterno')
         || (p.apellidoMaterno.trim() ? validarNombrePersona(p.apellidoMaterno, 'Tu apellido materno') : null)
         || validarTelefonoCompleto(p.telefono, 'Tu teléfono')
-        || (profesion.trim() && !REGEX_TEXTO_LIBRE.test(profesion.trim()) ? 'La profesión solo puede contener letras, números y . , - / ( ).' : null)
+        || validarCargo(profesion, 'La profesión u ocupación', false)
         || (institucion.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(institucion.trim()) ? 'Escribe tu institución u organización.' : null);
     }
     if (!incluidas.length) return 'Selecciona al menos al encargado de la empresa.';
@@ -148,7 +148,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
       const err = validarNombrePersona(p.nombres, `Los nombres de ${quien}`)
         || validarNombrePersona(p.apellidoPaterno, `El apellido paterno de ${quien}`)
         || (p.apellidoMaterno.trim() ? validarNombrePersona(p.apellidoMaterno, `El apellido materno de ${quien}`) : null)
-        || (p.cargo.trim().length < 2 || !REGEX_TEXTO_LIBRE.test(p.cargo.trim()) ? `Escribe el cargo de ${quien}.` : null)
+        || validarCargo(p.cargo, `El cargo de ${quien}`)
         || (!correoValido(p.correo) ? `El correo de ${quien} no es válido.` : null)
         || validarTelefonoCompleto(p.telefono, `El teléfono de ${quien}`);
       if (err) return err;
@@ -283,9 +283,9 @@ export default function ReinscripcionScreen({ navigation }: any) {
           )}
 
           {paso === 'correo' && (<View>
-            <Etiqueta t="Correo con el que participaste *" />
-            <TextInput value={correo} onChangeText={(t) => setCorreo(sinEspacios(t).toLowerCase())} autoCapitalize="none" keyboardType="email-address" maxLength={105} style={inputStyle} placeholder="correo de la empresa o del encargado" />
-            <Text style={{ fontSize: 12, color: '#9ca3af', marginTop: 6 }}>Puede ser el correo corporativo o el de cualquier persona que participó. Te enviaremos un código.</Text>
+            <Etiqueta t="Correo corporativo de la empresa *" />
+            <TextInput value={correo} onChangeText={(t) => setCorreo(sinEspacios(t).toLowerCase())} autoCapitalize="none" keyboardType="email-address" maxLength={105} style={inputStyle} placeholder="contacto@empresa.com" />
+            <Text style={{ fontSize: 12, color: '#9ca3af', marginTop: 6 }}>Usa el correo corporativo con el que la empresa se registró antes: ahí llegarán el código y todos los avisos. Si participaste en el Foro, usa tu correo de inscripción.</Text>
             <View style={{ flexDirection: 'row', marginTop: 20 }}><Boton texto={ocupado ? 'Buscando...' : 'Buscar mi participación'} onPress={pedirCodigo} deshabilitado={ocupado} /></View>
             <TouchableOpacity onPress={() => navigation.replace('Registro')} style={{ marginTop: 16, alignSelf: 'center' }}>
               <Text style={{ color: GREEN, fontWeight: '600', fontSize: 13 }}>¿Es tu primera vez? Regístrate al evento</Text>
@@ -400,7 +400,7 @@ export default function ReinscripcionScreen({ navigation }: any) {
           {paso === 'listo' && (<View style={{ alignItems: 'center', paddingVertical: 40 }}>
             <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: '#dcfce7', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}><CheckCircle2 size={38} color={GREEN} /></View>
             <Text style={{ fontSize: 20, fontWeight: '800', color: '#111827' }}>¡Inscripción recibida!</Text>
-            <Text style={{ fontSize: 14, color: '#6b7280', textAlign: 'center', marginTop: 8, lineHeight: 20 }}>Verificaremos tu comprobante y te avisaremos por correo cuando esté aprobada. Si ya tenías cuenta, seguirás usando tu misma contraseña.</Text>
+            <Text style={{ fontSize: 14, color: '#6b7280', textAlign: 'center', marginTop: 8, lineHeight: 20 }}>Verificaremos tu comprobante y avisaremos al correo corporativo y al encargado cuando esté aprobada. Si ya tenías cuenta, seguirás usando tu misma contraseña.</Text>
             <TouchableOpacity onPress={() => navigation.replace('Login')} style={{ marginTop: 24, backgroundColor: GREEN, borderRadius: 12, paddingVertical: 14, paddingHorizontal: 28 }}>
               <Text style={{ color: '#fff', fontWeight: '700' }}>Ir a iniciar sesión</Text>
             </TouchableOpacity>

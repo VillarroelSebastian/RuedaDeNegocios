@@ -21,7 +21,7 @@ import { useModal } from '../../components/AppModal';
 import { abrirEnlace } from '../../utils/abrirEnlace';
 import CuentaLegal from '../../components/CuentaLegal';
 import { cerrarSesion } from '../../utils/cerrarSesion';
-import { soloNombre, textoLibre, sinEspacios } from '../../utils/validaciones';
+import { soloNombre, textoLibre, sinEspacios, validarCargo } from '../../utils/validaciones';
 import TelefonoInput from '../../components/TelefonoInput';
 
 const GREEN = '#449D3A';
@@ -256,6 +256,10 @@ export default function EmpresaPerfilScreen({ navigation }: any) {
     }
     const errTel = validarTelefono(editTel);
     if (errTel) { setSaveError(errTel); return; }
+    if (editCargo.trim()) {
+      const errCargo = validarCargo(editCargo);
+      if (errCargo) { setSaveError(errCargo); return; }
+    }
     savingRef.current = true;
     setSaveError(''); setSaving(true);
     try {
@@ -380,6 +384,8 @@ export default function EmpresaPerfilScreen({ navigation }: any) {
     }
     const errTel = validarTelefono(addTel);
     if (errTel) { setAddError(errTel); addingRef.current = false; return; }
+    const errCargo = validarCargo(addCargo);
+    if (errCargo) { setAddError(errCargo); addingRef.current = false; return; }
     setAddError(''); setAdding(true);
     try {
       const eeId = empresa?.empresaeventoId;
@@ -1125,7 +1131,7 @@ export default function EmpresaPerfilScreen({ navigation }: any) {
                 <TextInput style={s.input} value={addCorreo} onChangeText={(v) => setAddCorreo(sinEspacios(v).toLowerCase())} maxLength={105} placeholder="correo@ejemplo.com" placeholderTextColor="#9ca3af" keyboardType="email-address" autoCapitalize="none" />
                 <Text style={s.label}>Teléfono *</Text>
                 <TelefonoInput value={addTel} onChange={setAddTel} />
-                <Text style={s.label}>Cargo</Text>
+                <Text style={s.label}>Cargo *</Text>
                 <TextInput style={s.input} value={addCargo} onChangeText={(v) => setAddCargo(textoLibre(v))} maxLength={55} placeholder="Cargo en la empresa" placeholderTextColor="#9ca3af" />
                 <TouchableOpacity style={[s.btnPrimary, adding && { opacity: 0.7 }]} onPress={handleAddParticipant} disabled={adding}>
                   {adding ? <ActivityIndicator color="#fff" /> : <Text style={s.btnText}>Agregar participante</Text>}

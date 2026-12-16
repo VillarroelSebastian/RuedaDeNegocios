@@ -228,7 +228,7 @@ export default function LoginPage() {
                     className="flex w-full flex-col items-center justify-center rounded-xl border border-[#cfe7c9] bg-[#f3faf1] px-3 py-3 text-sm font-bold text-[#2f7a27] shadow-sm hover:bg-[#e8f5e4] transition-colors"
                   >
                     ¿Ya fuiste parte de una edición anterior?
-                    <span className="mt-0.5 text-[11px] font-medium text-[#4b7f44]">Inscríbete sin volver a llenar los datos de tu empresa</span>
+                    <span className="mt-0.5 text-[11px] font-medium text-[#4b7f44]">Con el correo corporativo, sin volver a llenar los datos</span>
                   </Link>
                 </div>
               </form>

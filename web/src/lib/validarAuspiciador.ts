@@ -1,3 +1,5 @@
+import { validarCargo } from './validaciones';
+
 type Formulario = { nombreEmpresa: string; descripcion: string; tipoAporte: string; montoAporte: string; detalleAporte: string; cantidadIngresos: number };
 type Persona = { nombres?: string; apellidoPaterno?: string; apellidoMaterno?: string; cargo: string; correo: string; telefono: string };
 
@@ -18,7 +20,8 @@ export function validarAuspiciador(form: Formulario, personas: Persona[]): strin
     const nombre = [p.nombres, p.apellidoPaterno, p.apellidoMaterno].map(v => (v || '').trim()).filter(Boolean).join(' ');
     if (!p.nombres?.trim() || !p.apellidoPaterno?.trim()) return prefijo + 'completa nombres y apellido paterno.';
     if (nombre.length > 155 || !/^[\p{L}\p{M} .'-]+$/u.test(nombre)) return prefijo + 'usa nombres y apellidos sin numeros (hasta 155 caracteres en total).';
-    if (!p.cargo.trim() || p.cargo.trim().length > 105) return prefijo + 'escribe el cargo (hasta 105 caracteres).';
+    const errCargo = validarCargo(p.cargo, 'el cargo', true, 105);
+    if (errCargo) return prefijo + errCargo;
     const correo = p.correo.trim().toLowerCase();
     if (correo.length > 105 || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(correo)) return prefijo + 'escribe un correo valido (hasta 105 caracteres).';
     if (correos.has(correo)) return prefijo + 'el correo esta repetido en otra persona.';

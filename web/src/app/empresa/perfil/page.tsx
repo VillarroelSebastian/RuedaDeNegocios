@@ -12,7 +12,7 @@ import { LIMITES, validarNombreEmpresa, validarNombrePersona, validarTelefono } 
 import { RUBROS } from "@/lib/rubros";
 import EliminarCuenta from "@/components/EliminarCuenta";
 import TelefonoInput from "@/components/TelefonoInput";
-import { soloNombre, sinEspacios, textoLibre } from "@/lib/validaciones";
+import { soloNombre, sinEspacios, textoLibre, validarCargo } from "@/lib/validaciones";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3334";
 
@@ -51,6 +51,8 @@ function AgregarParticipanteModal({ eeId, euEncargadoId, slotsDisponibles, maxPe
     }
     const errTel = validarTelefono(form.telefono);
     if (errTel) { setErr(errTel); return; }
+    const errCargo = validarCargo(form.cargo);
+    if (errCargo) { setErr(errCargo); return; }
     enviandoRef.current = true;
     setEnviando(true);
     try {
@@ -82,7 +84,7 @@ function AgregarParticipanteModal({ eeId, euEncargadoId, slotsDisponibles, maxPe
           { label: "Apellido paterno *",     key: "apellidoPaterno", type: "text", required: true },
           { label: "Correo electrónico *",   key: "correo",          type: "email", required: true },
           { label: "Teléfono *",             key: "telefono",        type: "tel", required: true },
-          { label: "Cargo",                  key: "cargo",           type: "text", required: false },
+          { label: "Cargo *",                key: "cargo",           type: "text", required: true },
         ].map(({ label, key, type, required }) => (
           <div key={key}>
             <label className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-1 block">{label}</label>

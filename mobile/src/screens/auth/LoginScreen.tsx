@@ -249,7 +249,7 @@ export default function LoginScreen({ navigation }: any) {
               activeOpacity={0.85}
             >
               <Text style={[s.btnSecondaryText, { color: '#2f7a27', fontWeight: '700' }]}>¿Ya fuiste parte de una edición anterior?</Text>
-              <Text style={{ color: '#4b7f44', fontSize: 11, marginTop: 2 }}>Inscríbete sin volver a llenar los datos</Text>
+              <Text style={{ color: '#4b7f44', fontSize: 11, marginTop: 2 }}>Con el correo corporativo, sin volver a llenar los datos</Text>
             </TouchableOpacity>
 
             <TouchableOpacity onPress={openReset} activeOpacity={0.7} style={{ marginTop: 16, alignSelf: 'center' }}>

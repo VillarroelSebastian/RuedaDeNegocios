@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { randomBytes, createHmac, randomInt, createHash } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { MensajeriaService } from './mensajeria/mensajeria.service.js';
+import { errorCargo, limpiarCargo } from './common/validar-cargo.js';
 
 function createMailTransporter() {
   return nodemailer.createTransport({
@@ -31,6 +32,21 @@ function normalizarSitioWeb(valor: any): string | null | false {
   if (!/^https?:\/\//i.test(t)) t = `https://${t}`;
   if (t.length > 300 || !/^https?:\/\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#]\S*)?$/i.test(t)) return false;
   return t;
+}
+
+// Copia al correo corporativo de la empresa cuando es distinto de los destinatarios.
+function ccCorporativo(corporativo: unknown, ...destinatarios: unknown[]): string | undefined {
+  const corp = normalizarCorreo(corporativo as any);
+  if (!corp || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(corp)) return undefined;
+  return destinatarios.some((d) => normalizarCorreo(d as any) === corp) ? undefined : corp;
+}
+
+// c*****o@dominio.com — para indicar a qué correo llegará algo sin revelarlo entero.
+function enmascararCorreo(correo: string): string {
+  const [usuario, dominio] = String(correo || '').split('@');
+  if (!usuario || !dominio) return '';
+  const visible = usuario.length <= 2 ? usuario[0] : `${usuario[0]}${'*'.repeat(Math.min(6, usuario.length - 2))}${usuario[usuario.length - 1]}`;
+  return `${visible}@${dominio}`;
 }
 
 function generarCodigo(): string {
@@ -1616,9 +1632,9 @@ export class AppController implements OnModuleInit {
             throw new BadRequestException(`Revisa ${etiqueta.toLowerCase()} ${quien}: solo letras, de 2 a 65 caracteres.`);
         }
       }
-      const cargo = String(p?.cargo ?? '').replace(/\s+/g, ' ').trim();
-      if (cargo.length < 2 || cargo.length > 55 || !REGEX_TEXTO_REGISTRO.test(cargo))
-        throw new BadRequestException(`El cargo ${quien} es obligatorio (2 a 55 caracteres, sin símbolos especiales).`);
+      const errCargo = errorCargo(p?.cargo, `El cargo ${quien}`);
+      if (errCargo) throw new BadRequestException(errCargo);
+      if (p) p.cargo = limpiarCargo(p.cargo);
       const correo = normalizarCorreo(p?.correo);
       const telefono = normalizarTelefono(p?.telefono);
       if (telefono.replace(/\D/g, '').length > 15)
@@ -1886,6 +1902,7 @@ export class AppController implements OnModuleInit {
         await transporter.sendMail({
           from: process.env.MAIL_FROM,
           to: encargado.correo,
+          cc: ccCorporativo(empresa.correoCorporativo, encargado.correo),
           subject: `Solicitud de inscripción recibida — ${evento.nombre ?? 'Rueda de Negocios'}`,
           attachments: EMAIL_LOGO_ATTACHMENTS,
           html: `${EMAIL_LOGO_HTML}
@@ -1960,20 +1977,16 @@ export class AppController implements OnModuleInit {
     return evento;
   }
 
-  // Última participación (empresa o foro) asociada al correo en otro evento.
+  // Última participación (empresa o foro) en otro evento, buscada SOLO por el
+  // correo corporativo de la empresa. En el Foro el "correo corporativo" es el
+  // de la propia persona, así que también funciona para ellos.
   private async participacionAnterior(correo: string, eventoId: number) {
     const filtroEe = { evento_id: { not: eventoId }, estaActivo: 1, estadoVerificacionPago: { not: 'RECHAZADO' } } as const;
-    const [porPersona, porEmpresa] = await Promise.all([
-      this.prisma.empresaevento.findMany({
-        where: { ...filtroEe, empresa: { estaActivo: 1 }, empresa_usuario: { some: { usuario: { correo: { equals: correo, mode: 'insensitive' } } } } },
-        select: { id: true, empresa_id: true, evento: { select: { fechaInicioEvento: true } } },
-      }),
-      this.prisma.empresaevento.findMany({
-        where: { ...filtroEe, empresa: { estaActivo: 1, correoCorporativo: { equals: correo, mode: 'insensitive' } } },
-        select: { id: true, empresa_id: true, evento: { select: { fechaInicioEvento: true } } },
-      }),
-    ]);
-    const candidatos = [...porPersona, ...porEmpresa].sort((a, b) =>
+    const porEmpresa = await this.prisma.empresaevento.findMany({
+      where: { ...filtroEe, empresa: { estaActivo: 1, correoCorporativo: { equals: correo, mode: 'insensitive' } } },
+      select: { id: true, empresa_id: true, evento: { select: { fechaInicioEvento: true } } },
+    });
+    const candidatos = [...porEmpresa].sort((a, b) =>
       new Date(b.evento.fechaInicioEvento).getTime() - new Date(a.evento.fechaInicioEvento).getTime() || b.id - a.id);
     if (!candidatos.length) return null;
     const ee = await this.prisma.empresaevento.findUnique({
@@ -2013,8 +2026,20 @@ export class AppController implements OnModuleInit {
       throw new BadRequestException('Escribe un correo válido.');
     const evento = await this.eventoConInscripcionAbierta();
     const anterior = await this.participacionAnterior(correo, evento.id);
-    if (!anterior)
-      throw new BadRequestException('No encontramos participaciones en ediciones anteriores con ese correo. Usa el correo con el que te inscribiste antes, o regístrate como nuevo participante.');
+    if (!anterior) {
+      // ¿Es el correo personal de alguien que participó con una empresa? Se le
+      // indica que use el corporativo (enmascarado) sin revelar más datos.
+      const comoPersona = await this.prisma.empresa_usuario.findFirst({
+        where: { estaActivo: 1, usuario: { correo: { equals: correo, mode: 'insensitive' } },
+          empresaevento: { evento_id: { not: evento.id }, estaActivo: 1 }, empresa: { estaActivo: 1 } },
+        orderBy: { id: 'desc' },
+        select: { empresa: { select: { correoCorporativo: true } } },
+      });
+      const corp = comoPersona?.empresa?.correoCorporativo;
+      if (corp && normalizarCorreo(corp) !== correo)
+        throw new BadRequestException(`Ese correo es de un participante. Para volver a inscribir a la empresa usa su correo corporativo (${enmascararCorreo(normalizarCorreo(corp))}); ahí llegará el código y todos los avisos.`);
+      throw new BadRequestException('No encontramos ninguna empresa de ediciones anteriores con ese correo corporativo. Si participaste en el Foro, usa el correo con el que te inscribiste; si no, regístrate como nuevo participante.');
+    }
     if (await this.yaInscritoEnEvento(correo, anterior.ee.empresa_id, anterior.tipo, evento.id))
       throw new BadRequestException(anterior.tipo === 'FORO'
         ? 'Ya estás inscrito en esta edición. Inicia sesión o revisa el estado de tu inscripción en tu correo.'
@@ -2139,7 +2164,8 @@ export class AppController implements OnModuleInit {
       if (!NOMBRE.test(nombres)) throw new BadRequestException(`Revisa los nombres de la persona ${i + 1} (solo letras, 2 a 105 caracteres).`);
       if (!NOMBRE.test(apellidoPaterno) || apellidoPaterno.length > 65) throw new BadRequestException(`Revisa el apellido paterno de la persona ${i + 1}.`);
       if (apellidoMaterno && (!NOMBRE.test(apellidoMaterno) || apellidoMaterno.length > 65)) throw new BadRequestException(`Revisa el apellido materno de la persona ${i + 1}.`);
-      if (cargo.length < 2 || cargo.length > 55) throw new BadRequestException(`Escribe el cargo de la persona ${i + 1} (máximo 55 caracteres).`);
+      const errCargo = errorCargo(cargo, `El cargo de la persona ${i + 1}`);
+      if (errCargo) throw new BadRequestException(errCargo);
       return { nombres, apellidoPaterno, apellidoMaterno: apellidoMaterno || null, cargo,
         correo: normalizarCorreo(p?.correo), telefono: String(p?.telefono ?? '').trim(), esResponsable: Boolean(p?.esResponsable) };
     });
@@ -3411,6 +3437,36 @@ export class AppController implements OnModuleInit {
       }
     }
 
+    // Resumen al correo corporativo (sin contraseñas: cada persona recibe las suyas).
+    const activos = (ee as any).empresa_usuario.filter((e: any) => e.estaActivo !== 0).map((eu: any) => ({ eu, u: this.datosUsuarioDeInscripcion(eu) }));
+    const corp = ccCorporativo((ee as any).empresa?.correoCorporativo, ...activos.map((x: any) => x.u.correo));
+    if (corp && transporter) {
+      try {
+        const filas = activos.map(({ eu, u }: any) =>
+          `<tr><td style="padding:6px 0;color:#111827;font-size:13px">${u.nombres} ${u.apellidoPaterno}${eu.esResponsable === 1 ? ' <strong style="color:#449D3A">(encargado)</strong>' : ''}</td><td style="padding:6px 0;color:#6b7280;font-size:13px;overflow-wrap:anywhere">${u.correo}</td></tr>`).join('');
+        await transporter.sendMail({
+          from: process.env.MAIL_FROM,
+          to: corp,
+          subject: `Inscripción aprobada — ${(ee as any).evento?.nombre ?? 'Rueda de Negocios'}`,
+          attachments: EMAIL_LOGO_ATTACHMENTS,
+          html: `
+            <div style="font-family:sans-serif;max-width:540px;margin:0 auto;padding:32px;background:#f9fafb;border-radius:12px">
+              ${EMAIL_LOGO_HTML}
+              <h2 style="color:#449D3A;margin-bottom:4px">¡Inscripción aprobada!</h2>
+              <p style="color:#374151;margin-bottom:20px">La inscripción de <strong>${(ee as any).empresa?.nombre ?? ''}</strong> en la <strong>${(ee as any).evento?.nombre ?? 'Rueda de Negocios'}</strong> fue <strong style="color:#449D3A">aprobada</strong>. Código de empresa: <strong>${codigoEmpresa}</strong>.</p>
+              <div style="background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:20px;margin-bottom:20px">
+                <p style="color:#6b7280;font-size:13px;margin:0 0 12px;font-weight:600;text-transform:uppercase;letter-spacing:.5px">Participantes habilitados</p>
+                <table style="width:100%;border-collapse:collapse">${filas}</table>
+              </div>
+              <p style="color:#374151;font-size:14px;margin:0 0 12px">Cada participante recibió sus credenciales de acceso en su propio correo.</p>
+              <p style="color:#9ca3af;font-size:12px;margin:0">En la próxima edición podrán volver a inscribirse con este correo corporativo desde "¿Ya fue parte de una edición anterior?".</p>
+            </div>`,
+        });
+      } catch (err) {
+        console.warn(`[WARN] No se pudo enviar el resumen al correo corporativo ${corp}:`, err instanceof Error ? err.message : err);
+      }
+    }
+
     await this.notificar((ee as any).id, 'pago:aprobado', 'Pago aprobado',
       'Tu pago de inscripción fue aprobado. ¡Ya tienes acceso al evento!');
     return { ...ee, correosFallidos, credencialesEnviadas: correosFallidos.length === 0 };
@@ -3446,6 +3502,7 @@ export class AppController implements OnModuleInit {
         await transporter.sendMail({
           from: process.env.MAIL_FROM,
           to: encargado.correo,
+          cc: ccCorporativo(ee.empresa?.correoCorporativo, encargado.correo),
           subject: `Comprobante con observaciones — ${ee.evento?.nombre ?? 'Rueda de Negocios'}`,
           attachments: EMAIL_LOGO_ATTACHMENTS,
           html: `${EMAIL_LOGO_HTML}
@@ -3507,6 +3564,7 @@ export class AppController implements OnModuleInit {
         await transporter.sendMail({
           from: process.env.MAIL_FROM,
           to: encargado.correo,
+          cc: ccCorporativo(ee.empresa?.correoCorporativo, encargado.correo),
           subject: `Comprobante de pago rechazado — ${ee.evento?.nombre ?? 'Rueda de Negocios'}`,
           attachments: EMAIL_LOGO_ATTACHMENTS,
           html: `${EMAIL_LOGO_HTML}
@@ -10078,6 +10136,8 @@ export class AppController implements OnModuleInit {
     const telefonoValidado = normalizarTelefono(body.telefono);
     if (telefonoValidado.length < 7)
       throw new BadRequestException('El teléfono del participante no es válido.');
+    const errCargo = errorCargo(cargo, 'El cargo del participante');
+    if (errCargo) throw new BadRequestException(errCargo);
 
     // Verificar que el encargado es responsable
     const encargado = await this.prisma.empresa_usuario.findFirst({
@@ -10152,7 +10212,7 @@ export class AppController implements OnModuleInit {
           }});
       const nuevoEu = await tx.empresa_usuario.create({ data: {
         empresa_id: ee.empresa_id, usuario_id: nuevoUsuario.id,
-        empresaevento_id: Number(eeId), cargo: cargo?.trim() ?? 'Participante',
+        empresaevento_id: Number(eeId), cargo: limpiarCargo(cargo),
         esResponsable: 0, estaActivo: 1,
         nombresEvento: nombres.trim(), apellidoPaternoEvento: apellidoPaterno.trim(),
         telefonoEvento: body.telefono!.trim(),
@@ -10683,6 +10743,11 @@ export class AppController implements OnModuleInit {
   async updateEmpresaPerfil(@Body() body: any) {
     const { euId, nombres, apellidoPaterno, apellidoMaterno, telefono, cargo, urlFotoPerfil } = body;
     if (!euId) throw new BadRequestException('euId requerido');
+    // Si llega cargo, debe cumplir la regla (vacío = no se cambia).
+    if (cargo !== undefined && limpiarCargo(cargo)) {
+      const errCargo = errorCargo(cargo);
+      if (errCargo) throw new BadRequestException(errCargo);
+    }
     const eu = await this.prisma.empresa_usuario.findUnique({
       where: { id: Number(euId) },
       include: { usuario: true },
@@ -10698,7 +10763,7 @@ export class AppController implements OnModuleInit {
           telefonoEvento: telefono || undefined,
           // El cargo es dato del participante en este evento: se edita junto al
           // resto de datos personales. Correo y contraseña no se tocan aquí.
-          cargo: cargo || undefined,
+          cargo: limpiarCargo(cargo) || undefined,
         },
       });
       const usuario = urlFotoPerfil !== undefined

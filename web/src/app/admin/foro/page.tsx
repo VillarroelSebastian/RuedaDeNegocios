@@ -6,7 +6,7 @@ import { UserPlus, Plus, Pencil, Trash2, X, Mail, Phone, Package, Eye, Clock, Ch
 import { useModal } from "@/components/ui/Modal";
 import ImagenLightbox from "@/components/ui/ImagenLightbox";
 import TelefonoInput from "@/components/TelefonoInput";
-import { soloNombre, sinEspacios, textoLibre } from "@/lib/validaciones";
+import { soloNombre, sinEspacios, textoLibre, validarCargo } from "@/lib/validaciones";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3334";
 
@@ -224,6 +224,8 @@ export default function ForoPage() {
     if (!form.nombres.trim() || !form.apellidoPaterno.trim()) return showError("Falta un dato", "Escribe el nombre y el apellido.");
     if (!editandoId && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.correo)) return showError("Falta un dato", "Escribe un correo válido.");
     if (!form.telefono.trim()) return showError("Falta un dato", "Escribe un teléfono.");
+    const errCargo = validarCargo(form.cargo, "El cargo", false);
+    if (errCargo) return showError("Revisa el cargo", errCargo);
     if (guardandoRef.current) return;
     guardandoRef.current = true;
     setGuardando(true);
@@ -390,7 +392,7 @@ export default function ForoPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1.5">Cargo</label>
-                  <input value={form.cargo} maxLength={100}
+                  <input value={form.cargo} maxLength={55}
                     onChange={(e) => setForm({ ...form, cargo: textoLibre(e.target.value) })}
                     className="w-full px-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:border-[#449D3A]" />
                 </div>

@@ -12,6 +12,7 @@ import { ZipArchive } from 'archiver';
 import { PushService } from '../push/push.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { accionCronograma, ventanaActividad } from './horario-actividad.js';
+import { errorCargo } from '../common/validar-cargo.js';
 
 const EVENT_TIME_ZONE = 'America/La_Paz';
 const EMAIL_LOGO_CID = 'rueda-logo@ruedadenegocios';
@@ -602,8 +603,8 @@ export class ExtrasController implements OnModuleInit {
     for (const p of limpias) {
       if (!/^[\p{L}\p{M} .'-]+$/u.test(p.nombreCompleto) || p.nombreCompleto.split(' ').length < 2)
         throw new BadRequestException('Registra nombres y apellidos validos, sin numeros.');
-      if (!p.cargo || p.cargo.length > 105)
-        throw new BadRequestException('El cargo es obligatorio y debe tener hasta 105 caracteres.');
+      const errCargo = errorCargo(p.cargo, `El cargo de ${p.nombreCompleto}`, true, 105);
+      if (errCargo) throw new BadRequestException(errCargo);
       if (p.correo.length > 105)
         throw new BadRequestException('El correo debe tener hasta 105 caracteres.');
       if (!p.telefono || !/^\+?[0-9 ()-]+$/.test(p.telefono) || p.telefono.replace(/\D/g, '').length < 7 || p.telefono.replace(/\D/g, '').length > 15)
@@ -806,7 +807,9 @@ export class ExtrasController implements OnModuleInit {
     const nombres = this.texto(body.nombres, 105, 'Nombres')!;
     const apellidoPaterno = this.texto(body.apellidoPaterno, 65, 'Apellido paterno')!;
     const apellidoMaterno = this.texto(body.apellidoMaterno, 65, 'Apellido materno', false);
-    const cargo = this.texto(body.cargo, 100, 'Cargo', false);
+    const cargo = this.texto(body.cargo, 55, 'Cargo', false);
+    const errCargo = errorCargo(cargo, 'El cargo', false);
+    if (errCargo) throw new BadRequestException(errCargo);
     const correo = String(body.correo ?? '').trim().toLowerCase();
     const telefono = String(body.telefono ?? '').trim();
     if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(correo)) throw new BadRequestException('El correo no es válido.');
@@ -997,6 +1000,8 @@ export class ExtrasController implements OnModuleInit {
     const nombres = this.texto(body.nombres, 105, 'Nombres')!;
     const apellidoPaterno = this.texto(body.apellidoPaterno, 65, 'Apellidos')!;
     const profesion = this.texto(body.profesion, 55, 'Profesión/ocupación', false);
+    const errProfesion = errorCargo(profesion, 'La profesión u ocupación', false);
+    if (errProfesion) throw new BadRequestException(errProfesion);
     const institucion = this.texto(body.institucion, 105, 'Institución')!;
     const correo = String(body.correo ?? '').trim().toLowerCase();
     const telefono = String(body.telefono ?? '').trim();
@@ -1037,7 +1042,9 @@ export class ExtrasController implements OnModuleInit {
       data: { nombres, apellidoPaterno, apellidoMaterno, telefono, creadoModificadoFecha: new Date() },
     });
     if (body.cargo !== undefined) {
-      const cargo = this.texto(body.cargo, 100, 'Cargo', false);
+      const cargo = this.texto(body.cargo, 55, 'Cargo', false);
+      const errCargo = errorCargo(cargo, 'El cargo', false);
+      if (errCargo) throw new BadRequestException(errCargo);
       await this.prisma.empresa_usuario.updateMany({ where: { usuario_id: usuario.id, estaActivo: 1 }, data: { cargo: cargo || '' } });
     }
     return { ok: true };
