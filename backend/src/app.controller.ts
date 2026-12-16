@@ -2422,14 +2422,21 @@ export class AppController implements OnModuleInit {
     @Query('rubro') rubro?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Req() req?: any,
   ) {
     const take = Number(limit) || 10;
     const skip = (Number(page) - 1) * take || 0;
 
     const eventoId = await this.getPrincipalEventoId();
+    // En Admin > Empresas no se listan las inscripciones de foro: tienen su
+    // propia sección (Admin > Foro). El técnico conserva el listado completo.
+    const sinForo = String(req?.route?.path ?? req?.path ?? '').includes('admin/');
+    const filtroInscripcion: any = { evento_id: eventoId, estaActivo: 1 };
+    if (sinForo) filtroInscripcion.empresa_usuario = { none: { usuario: { rolEvento: 'FORO' } } };
 
     const where: any = { estaActivo: 1 };
-    if (eventoId) where.empresaevento = { some: { evento_id: eventoId, estaActivo: 1 } };
+    if (eventoId) where.empresaevento = { some: filtroInscripcion };
+    else if (sinForo) where.empresa_usuario = { none: { usuario: { rolEvento: 'FORO' } } };
     if (search) {
       const termino = search.trim();
       where.OR = [
