@@ -1300,6 +1300,9 @@ export class AppController implements OnModuleInit {
         select: {
           id: true,
           empresaevento_id: true,
+          cargo: true,
+          nombresEvento: true,
+          apellidoPaternoEvento: true,
           usuario: { select: { nombres: true, apellidoPaterno: true, rolEvento: true } },
           empresaevento: { select: { empresa: { select: { nombre: true } } } },
         },
@@ -1307,16 +1310,37 @@ export class AppController implements OnModuleInit {
       this.prisma.asistenciaevento.findMany({
         where: { evento_id: eventoId, estaActivo: 1 },
         orderBy: { fechaHoraAsistencia: 'desc' },
-        select: { empresa_usuario_id: true, fechaHoraAsistencia: true },
+        select: { empresa_usuario_id: true, fechaHoraAsistencia: true, fechaAsistencia: true },
       }),
     ]);
 
     const asistenciaPorParticipante = new Map<number, Date[]>();
+    const diasPorParticipante = new Map<number, Set<string>>();
     for (const a of asistencias) {
       const lista = asistenciaPorParticipante.get(a.empresa_usuario_id) ?? [];
       lista.push(a.fechaHoraAsistencia);
       asistenciaPorParticipante.set(a.empresa_usuario_id, lista);
+      const dias = diasPorParticipante.get(a.empresa_usuario_id) ?? new Set<string>();
+      dias.add(a.fechaAsistencia.toISOString().slice(0, 10));
+      diasPorParticipante.set(a.empresa_usuario_id, dias);
     }
+    // Detalle por persona: cuántas asistencias registró y en qué días, para que
+    // el técnico vea quién asistió de cada empresa (y del foro), no solo totales.
+    const detallePersona = (p: (typeof participantes)[number]) => {
+      const asist = asistenciaPorParticipante.get(p.id) ?? [];
+      const nombres = p.nombresEvento || p.usuario.nombres || '';
+      const apellido = p.apellidoPaternoEvento || p.usuario.apellidoPaterno || '';
+      return {
+        id: p.id,
+        nombre: `${nombres} ${apellido}`.trim() || '—',
+        cargo: p.cargo || null,
+        cantidadAsistencias: asist.length,
+        ultimaAsistencia: asist[0] ?? null,
+        dias: [...(diasPorParticipante.get(p.id) ?? [])].sort(),
+      };
+    };
+    const ordenarPersonas = (a: { cantidadAsistencias: number; nombre: string }, b: { cantidadAsistencias: number; nombre: string }) =>
+      Number(b.cantidadAsistencias > 0) - Number(a.cantidadAsistencias > 0) || a.nombre.localeCompare(b.nombre, 'es');
 
     const empresaParticipantes = participantes.filter((p) => p.usuario.rolEvento !== 'FORO');
     const foroParticipantes = participantes.filter((p) => p.usuario.rolEvento === 'FORO');
@@ -1357,13 +1381,18 @@ export class AppController implements OnModuleInit {
       // Una fila por empresa (la vista compacta del técnico trabaja con empresas).
       empresas: Array.from(empresaIdsTotal).map((eeId) => {
         const personas = empresaParticipantes.filter((p) => p.empresaevento_id === eeId);
+        const detalle = personas.map(detallePersona).sort(ordenarPersonas);
         return {
           empresaEventoId: eeId,
           nombre: personas[0]?.empresaevento?.empresa?.nombre ?? '—',
           registrados: personas.length,
           asistentes: personas.filter((p) => asistenciaPorParticipante.has(p.id)).length,
+          totalAsistencias: detalle.reduce((suma, p) => suma + p.cantidadAsistencias, 0),
+          personas: detalle,
         };
       }).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es')),
+      // Usuarios foro: participación individual, se listan por persona.
+      foros: foroParticipantes.map(detallePersona).sort(ordenarPersonas),
       listado,
     };
   }
