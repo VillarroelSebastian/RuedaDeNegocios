@@ -15,6 +15,10 @@ import { API_URL } from '../../utils/userStore';
 import { useModal } from '../../components/AppModal';
 import FechaHoraInput from '../../components/FechaHoraInput';
 import TelefonoInput from '../../components/TelefonoInput';
+import { validarEvento, LIMITES_EVENTO as LIM, type ErrorCampo } from '../../utils/validarEvento';
+
+const ROJO = '#dc2626';
+const estiloError = { borderColor: ROJO, backgroundColor: '#fef2f2' };
 
 const GREEN = '#449D3A';
 type DiaReunion = { fecha: string; rangos: Array<{ desde: string; hasta: string }> };
@@ -152,6 +156,33 @@ export default function EventConfigScreen({ navigation }: any) {
     { rangoDesde: '1', rangoHasta: '2', monto: '500', urlQR: '' },
   ]);
   const [horariosReunion, setHorariosReunion] = useState<DiaReunion[]>([]);
+  // Errores por campo (mismo validador que el backend y la web).
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  const limpiarError = (...campos: string[]) => setErrores((prev) => {
+    if (!campos.some((c) => prev[c])) return prev;
+    const copia = { ...prev };
+    campos.forEach((c) => delete copia[c]);
+    return copia;
+  });
+  const errStyle = (campo: string) => (errores[campo] ? estiloError : undefined);
+  // `pegado`: el campo anterior tiene mb-4, así el mensaje queda justo debajo.
+  const Err = ({ campo, pegado }: { campo: string; pegado?: boolean }) => errores[campo]
+    ? <Text style={{ color: ROJO, fontSize: 11, fontWeight: '600', marginTop: pegado ? -12 : 4, marginBottom: pegado ? 12 : 0 }}>{errores[campo]}</Text>
+    : null;
+  const mostrarErrores = (lista: ErrorCampo[]) => {
+    setErrores(Object.fromEntries(lista.map((e) => [e.campo, e.mensaje])));
+    show({
+      type: 'warning',
+      title: lista.length === 1 ? 'Revisa este campo' : `Revisa ${lista.length} campos`,
+      message: lista.map((e) => `• ${e.mensaje}`).join('\n'),
+    });
+  };
+  // Campo del formulario móvil → campo que valida/reporta el backend.
+  const CAMPO_VALIDADO: Record<string, string> = {
+    horaInicioEvento: 'fechaInicioEvento', horaFinEvento: 'fechaFinEvento',
+    fechaInicioInscripciones: 'fechaInicioSolicitudes', horaInicioInscripciones: 'fechaInicioSolicitudes',
+    fechaFinInscripciones: 'fechaFinSolicitudes', horaFinInscripciones: 'fechaFinSolicitudes',
+  };
 
   // ── Fetch lista ──────────────────────────────────────────────────────────────
   const fetchEventos = async () => {
@@ -223,8 +254,10 @@ export default function EventConfigScreen({ navigation }: any) {
 
       if (fieldKey === 'urlQR' && qrIndex !== undefined) {
         setReglasQR((prev) => prev.map((r, i) => i === qrIndex ? { ...r, urlQR: data.url } : r));
+        limpiarError('reglasQR');
       } else {
         setFormData((prev) => ({ ...prev, [fieldKey]: data.url }));
+        limpiarError(fieldKey);
       }
     } catch {
       show({ type: 'error', title: 'Error', message: 'No se pudo subir la imagen.' });
@@ -297,9 +330,11 @@ export default function EventConfigScreen({ navigation }: any) {
       });
       setReglasQR([{ rangoDesde: '1', rangoHasta: '2', monto: '500', urlQR: '' }]);
       setHorariosReunion([]);
+      setErrores({});
       return;
     }
     setLoadingForm(true);
+    setErrores({});
     try {
       const res = await fetch(`${API_URL}/admin/eventos/${id}`);
       const data = await res.json();
@@ -323,13 +358,13 @@ export default function EventConfigScreen({ navigation }: any) {
           horaInicioInscripciones: horaLocal(inicioInscripciones),
           horaFinInscripciones: horaLocal(finInscripciones),
           duracionReunion: String(data.duracionReunion || 20),
-          tiempoEntreReuniones: String(data.tiempoEntreReuniones || 5),
+          tiempoEntreReuniones: String(data.tiempoEntreReuniones ?? 5),
           cantidadTotalMesasEvento: String(data.cantidadTotalMesasEvento || 50),
           capacidadPersonasPorMesa: String(data.capacidadPersonasPorMesa || 4),
           maxParticipantesPorEmpresa: String(data.maxParticipantesPorEmpresa || 5),
           montoBaseIncripcionBolivianos: String(data.montoBaseIncripcionBolivianos || 500),
           cantidadParticipantesIncluidos: String(data.cantidadParticipantesIncluidos || 2),
-          costoParticipanteExtra: String(data.costoParticipanteExtra || 100),
+          costoParticipanteExtra: String(data.costoParticipanteExtra ?? 100),
           urlImagenMapaRecinto: data.urlImagenMapaRecinto || '',
           urlImagenCronogramaCharlas: data.urlImagenCronogramaCharlas || '',
           imagenesCronograma: Array.isArray(data.imagenesCronograma) ? data.imagenesCronograma : [],
@@ -362,11 +397,15 @@ export default function EventConfigScreen({ navigation }: any) {
     finally { setLoadingForm(false); }
   };
 
-  const handleChange = (name: string, value: string) =>
+  const handleChange = (name: string, value: string) => {
+    limpiarError(name, CAMPO_VALIDADO[name] ?? name);
     setFormData((prev) => ({ ...prev, [name]: value }));
+  };
 
-  const handleQRChange = (index: number, field: string, value: string) =>
+  const handleQRChange = (index: number, field: string, value: string) => {
+    limpiarError('reglasQR');
     setReglasQR((prev) => prev.map((r, i) => i === index ? { ...r, [field]: value } : r));
+  };
 
   const addRule = () => {
     if (!(Number(formData.costoParticipanteExtra) > 0)) {
@@ -386,10 +425,10 @@ export default function EventConfigScreen({ navigation }: any) {
 
   const rangosDia = (fecha: string) => horariosReunion.find((d) => d.fecha === fecha)?.rangos || [{ desde: formData.horaInicioEvento, hasta: formData.horaFinEvento }];
   const actualizarRangosDia = (fecha: string, rangos: Array<{ desde: string; hasta: string }>) =>
-    setHorariosReunion((actuales) => {
+    (limpiarError('horariosReunion'), setHorariosReunion((actuales) => {
       const existe = actuales.some((d) => d.fecha === fecha);
       return existe ? actuales.map((d) => d.fecha === fecha ? { ...d, rangos } : d) : [...actuales, { fecha, rangos }];
-    });
+    }));
   const copiarPrimerHorario = () => {
     const fechas = fechasEntre(formData.fechaInicioEvento, formData.fechaFinEvento);
     if (!fechas.length) return;
@@ -401,30 +440,24 @@ export default function EventConfigScreen({ navigation }: any) {
   // ── Guardar ──────────────────────────────────────────────────────────────────
   const handleSave = async () => {
     if (guardandoRef.current) return;
-    if (!formData.nombre || !formData.fechaInicioEvento || !formData.fechaFinEvento || !formData.fechaInicioInscripciones || !formData.fechaFinInscripciones) {
-      show({ type: 'warning', title: 'Campos obligatorios', message: 'Completa el nombre y las fechas del evento y del período de inscripciones.' });
-      return;
-    }
-    const inicioEvento = new Date(`${formData.fechaInicioEvento}T${formData.horaInicioEvento}:00-04:00`);
-    const finEvento = new Date(`${formData.fechaFinEvento}T${formData.horaFinEvento}:00-04:00`);
-    const inicioInscripciones = new Date(`${formData.fechaInicioInscripciones}T${formData.horaInicioInscripciones}:00-04:00`);
-    const finInscripciones = new Date(`${formData.fechaFinInscripciones}T${formData.horaFinInscripciones}:00-04:00`);
-    if ([inicioEvento, finEvento, inicioInscripciones, finInscripciones].some((fecha) => Number.isNaN(fecha.getTime())) || inicioEvento >= finEvento || inicioInscripciones >= finInscripciones) {
-      show({ type: 'warning', title: 'Fechas inválidas', message: 'Cada inicio debe ser anterior a su final. Usa horas en formato de 24 horas (00:00 a 23:59).' });
-      return;
-    }
-    if (Number(formData.duracionReunion) <= 0 || Number(formData.cantidadTotalMesasEvento) <= 0) {
-      show({ type: 'warning', title: 'Datos inválidos', message: 'La duración y número de mesas deben ser mayores a 0.' });
-      return;
-    }
+    const fechaHora = (fecha: string, hora: string) =>
+      /^\d{4}-\d{2}-\d{2}$/.test(fecha) && /^\d{2}:\d{2}$/.test(hora) ? new Date(`${fecha}T${hora}:00-04:00`) : null;
     const fechas = fechasEntre(formData.fechaInicioEvento, formData.fechaFinEvento);
     const horariosNormalizados = fechas.map((fecha) => horariosReunion.find((d) => d.fecha === fecha) || {
       fecha, rangos: [{ desde: formData.horaInicioEvento, hasta: formData.horaFinEvento }],
     });
-    if (horariosNormalizados.some((d) => d.rangos.length === 0 || d.rangos.some((r) => !r.desde || !r.hasta || r.desde >= r.hasta))) {
-      show({ type: 'warning', title: 'Horarios de reuniones', message: 'Todos los días deben tener al menos un rango válido para reuniones.' });
-      return;
-    }
+    const qrActivo = Number(formData.costoParticipanteExtra) > 0;
+    const lista = validarEvento({
+      ...formData,
+      inicioEvento: fechaHora(formData.fechaInicioEvento, formData.horaInicioEvento),
+      finEvento: fechaHora(formData.fechaFinEvento, formData.horaFinEvento),
+      inicioInscripciones: fechaHora(formData.fechaInicioInscripciones, formData.horaInicioInscripciones),
+      finInscripciones: fechaHora(formData.fechaFinInscripciones, formData.horaFinInscripciones),
+      horarios: fechas.length ? horariosNormalizados : null,
+      reglasQR: qrActivo ? reglasQR.map((r) => ({ cupos: r.rangoDesde, urlQR: r.urlQR })) : [],
+    }, { esNuevo: editingId === 'nuevo' });
+    if (lista.length) { mostrarErrores(lista); return; }
+    setErrores({});
     guardandoRef.current = true;
     setSaving(true);
     const orNull = (v: string) => (v === '' ? null : v);
@@ -463,7 +496,7 @@ export default function EventConfigScreen({ navigation }: any) {
       // Ya no son "rangos": cada fila es un QR para una cantidad exacta de
       // cupos adicionales (rangoDesde === rangoHasta), precio calculado solo
       // a partir de costoParticipanteExtra.
-      reglasQR: reglasQR.map((r) => ({
+      reglasQR: (Number(formData.costoParticipanteExtra) > 0 ? reglasQR : []).map((r) => ({
         rangoDesde: Number(r.rangoDesde), rangoHasta: Number(r.rangoDesde),
         monto: Number(r.rangoDesde) * Number(formData.costoParticipanteExtra || 0), urlQR: r.urlQR || '',
       })),
@@ -484,7 +517,8 @@ export default function EventConfigScreen({ navigation }: any) {
         }
       } else {
         const errorData = await res.json().catch(() => null);
-        show({ type: 'error', title: 'Error al guardar', message: errorData?.message || 'Error desconocido.' });
+        if (Array.isArray(errorData?.errores) && errorData.errores.length) mostrarErrores(errorData.errores);
+        else show({ type: 'error', title: 'Error al guardar', message: errorData?.message || 'Error desconocido.' });
       }
     } catch {
       show({ type: 'error', title: 'Sin conexión', message: 'No se pudo conectar con el servidor.' });
@@ -724,17 +758,20 @@ export default function EventConfigScreen({ navigation }: any) {
           </View>
 
           <Text className="text-xs font-bold text-gray-700 mb-2">Nombre del evento *</Text>
-          <TextInput value={formData.nombre} onChangeText={(t) => handleChange('nombre', t)}
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" placeholder="Requerido" />
+          <TextInput value={formData.nombre} onChangeText={(t) => handleChange('nombre', t)} maxLength={LIM.nombre.max}
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" style={errStyle('nombre')} placeholder="Requerido" />
+          <Err campo="nombre" pegado />
 
-          <Text className="text-xs font-bold text-gray-700 mb-2">Edición</Text>
-          <TextInput value={formData.edicion} onChangeText={(t) => handleChange('edicion', t)}
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" placeholder="Ej. 2026" />
+          <Text className="text-xs font-bold text-gray-700 mb-2">Edición *</Text>
+          <TextInput value={formData.edicion} onChangeText={(t) => handleChange('edicion', t)} maxLength={LIM.edicion.max}
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" style={errStyle('edicion')} placeholder="Ej. 2026 o 1.ª edición" />
+          <Err campo="edicion" pegado />
 
-          <Text className="text-xs font-bold text-gray-700 mb-2">Descripción</Text>
-          <TextInput value={formData.descripcion} onChangeText={(t) => handleChange('descripcion', t)}
+          <Text className="text-xs font-bold text-gray-700 mb-2">Descripción (opcional, mín. {LIM.descripcion.min})  {formData.descripcion.length}/{LIM.descripcion.max}</Text>
+          <TextInput value={formData.descripcion} onChangeText={(t) => handleChange('descripcion', t)} maxLength={LIM.descripcion.max}
             multiline textAlignVertical="top"
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4 h-24" placeholder="Historia o detalles" />
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4 h-24" style={errStyle('descripcion')} placeholder="Historia o detalles" />
+          <Err campo="descripcion" pegado />
 
           <View className="flex-row gap-3 mb-4">
             <View className="flex-1">
@@ -757,6 +794,8 @@ export default function EventConfigScreen({ navigation }: any) {
               <FechaHoraInput modo="time" valor={formData.horaFinEvento} onCambiar={(v) => handleChange('horaFinEvento', v)} placeholder="Seleccionar hora" />
             </View>
           </View>
+          <Err campo="fechaInicioEvento" pegado />
+          <Err campo="fechaFinEvento" pegado />
 
           <View className="bg-green-50 border border-green-200 rounded-xl p-3 mb-4">
             <Text className="text-xs font-bold text-green-800">Período de inscripciones y reuniones</Text>
@@ -772,6 +811,7 @@ export default function EventConfigScreen({ navigation }: any) {
               <FechaHoraInput modo="time" valor={formData.horaInicioInscripciones} onCambiar={(v) => handleChange('horaInicioInscripciones', v)} placeholder="Hora" />
             </View>
           </View>
+          {errores.fechaInicioSolicitudes ? <View style={{ marginTop: -4, marginBottom: 8 }}><Err campo="fechaInicioSolicitudes" /></View> : null}
           <View className="flex-row gap-3 mb-4">
             <View className="flex-1">
               <Text className="text-[11px] font-bold text-gray-700 mb-2">Límite para inscribirse *</Text>
@@ -782,6 +822,7 @@ export default function EventConfigScreen({ navigation }: any) {
               <FechaHoraInput modo="time" valor={formData.horaFinInscripciones} onCambiar={(v) => handleChange('horaFinInscripciones', v)} placeholder="Hora" />
             </View>
           </View>
+          <Err campo="fechaFinSolicitudes" pegado />
 
           {/* País y Ciudad */}
           <View className="flex-row gap-3 mb-4">
@@ -790,25 +831,28 @@ export default function EventConfigScreen({ navigation }: any) {
               <TouchableOpacity
                 onPress={() => setPickerField('pais')}
                 className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 flex-row justify-between items-center"
+                style={errStyle('paisEvento')}
               >
                 <Text style={{ fontSize: 14, color: formData.paisEvento ? '#0f172a' : '#9ca3af' }}>
                   {formData.paisEvento || 'Seleccionar'}
                 </Text>
                 <Text style={{ color: '#9ca3af', fontSize: 12 }}>▼</Text>
               </TouchableOpacity>
+              <Err campo="paisEvento" />
             </View>
             <View className="flex-1">
-              <Text className="text-xs font-bold text-gray-700 mb-2">Ciudad</Text>
+              <Text className="text-xs font-bold text-gray-700 mb-2">Ciudad{formData.paisEvento ? ' *' : ''}</Text>
               <TouchableOpacity
                 onPress={() => formData.paisEvento ? setPickerField('ciudad') : null}
                 className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 flex-row justify-between items-center"
-                style={{ opacity: formData.paisEvento ? 1 : 0.5 }}
+                style={{ opacity: formData.paisEvento ? 1 : 0.5, ...(errStyle('ciudadEvento') ?? {}) }}
               >
                 <Text style={{ fontSize: 14, color: formData.ciudadEvento ? '#0f172a' : '#9ca3af' }}>
                   {formData.ciudadEvento || (formData.paisEvento ? 'Seleccionar' : 'País primero')}
                 </Text>
                 <Text style={{ color: '#9ca3af', fontSize: 12 }}>▼</Text>
               </TouchableOpacity>
+              <Err campo="ciudadEvento" />
             </View>
           </View>
 
@@ -820,8 +864,9 @@ export default function EventConfigScreen({ navigation }: any) {
             </View>
             <ImageField label="Mapa del Recinto" value={formData.urlImagenMapaRecinto}
               fieldKey="urlImagenMapaRecinto" uploading={uploadingField} onPick={handlePickImage} onPreview={setPreviewUrl} />
+            <Err campo="urlImagenMapaRecinto" pegado />
             <View style={{ marginTop: 4 }}>
-              <Text className="text-sm font-semibold text-gray-700 mb-2">Cronograma de Charlas (varias imágenes)</Text>
+              <Text className="text-sm font-semibold text-gray-700 mb-2">Cronograma de Charlas ({formData.imagenesCronograma.length}/{LIM.imagenesCronograma} imágenes)</Text>
               <TouchableOpacity onPress={handlePickCronograma} disabled={uploadingField === 'imagenesCronograma'} activeOpacity={0.8}
                 style={{ borderWidth: 1, borderColor: GREEN, borderRadius: 10, paddingVertical: 10, alignItems: 'center', opacity: uploadingField === 'imagenesCronograma' ? 0.5 : 1 }}>
                 <Text style={{ color: GREEN, fontWeight: '700' }}>{uploadingField === 'imagenesCronograma' ? 'Subiendo…' : 'Subir imágenes'}</Text>
@@ -840,6 +885,7 @@ export default function EventConfigScreen({ navigation }: any) {
                   </View>
                 ))}
               </View>
+              <Err campo="imagenesCronograma" />
             </View>
           </View>
         </View>
@@ -854,48 +900,64 @@ export default function EventConfigScreen({ navigation }: any) {
           {/* Logo */}
           <ImageField label="Logo del Evento" value={formData.urlLogoEvento}
             fieldKey="urlLogoEvento" uploading={uploadingField} onPick={handlePickImage} onPreview={setPreviewUrl} />
+          <Err campo="urlLogoEvento" pegado />
 
           {/* Logo del foro: credenciales del foro, su interfaz y su mención en la landing */}
           <ImageField label="Logo del Foro" value={formData.urlLogoForo}
             fieldKey="urlLogoForo" uploading={uploadingField} onPick={handlePickImage} onPreview={setPreviewUrl} />
+          <Err campo="urlLogoForo" pegado />
 
           <Text className="text-xs font-bold text-gray-700 mb-2">Correo de Contacto</Text>
           <TextInput value={formData.correoContacto} onChangeText={(t) => handleChange('correoContacto', t.replace(/\s/g, '').toLowerCase())} autoCapitalize="none"
-            keyboardType="email-address"
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" placeholder="info@ejemplo.com" />
+            keyboardType="email-address" maxLength={LIM.correo}
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" style={errStyle('correoContacto')} placeholder="info@ejemplo.com" />
+          <Err campo="correoContacto" pegado />
 
           <Text className="text-xs font-bold text-gray-700 mb-2">Teléfono / WhatsApp</Text>
           <View className="mb-4"><TelefonoInput value={formData.telefonoContacto} onChange={(t) => handleChange('telefonoContacto', t)} /></View>
+          <Err campo="telefonoContacto" pegado />
 
           <Text className="text-xs font-bold text-gray-700 mb-2">Facebook</Text>
-          <TextInput value={formData.enlaceFacebook} onChangeText={(t) => handleChange('enlaceFacebook', t)}
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" placeholder="https://facebook.com/..." />
+          <TextInput value={formData.enlaceFacebook} onChangeText={(t) => handleChange('enlaceFacebook', t.trim())}
+            autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={LIM.url}
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" style={errStyle('enlaceFacebook')} placeholder="https://facebook.com/..." />
+          <Err campo="enlaceFacebook" pegado />
 
           <Text className="text-xs font-bold text-gray-700 mb-2">Instagram</Text>
-          <TextInput value={formData.enlaceInstagram} onChangeText={(t) => handleChange('enlaceInstagram', t)}
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" placeholder="https://instagram.com/..." />
+          <TextInput value={formData.enlaceInstagram} onChangeText={(t) => handleChange('enlaceInstagram', t.trim())}
+            autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={LIM.url}
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" style={errStyle('enlaceInstagram')} placeholder="https://instagram.com/..." />
+          <Err campo="enlaceInstagram" pegado />
 
           <Text className="text-xs font-bold text-gray-700 mb-2">LinkedIn</Text>
-          <TextInput value={formData.enlaceLinkedIn} onChangeText={(t) => handleChange('enlaceLinkedIn', t)}
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" placeholder="https://linkedin.com/company/..." />
+          <TextInput value={formData.enlaceLinkedIn} onChangeText={(t) => handleChange('enlaceLinkedIn', t.trim())}
+            autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={LIM.url}
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" style={errStyle('enlaceLinkedIn')} placeholder="https://linkedin.com/company/..." />
+          <Err campo="enlaceLinkedIn" pegado />
 
           <Text className="text-xs font-bold text-gray-700 mb-2">TikTok</Text>
-          <TextInput value={formData.enlaceTiktok} onChangeText={(t) => handleChange('enlaceTiktok', t)}
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" placeholder="https://tiktok.com/@..." />
+          <TextInput value={formData.enlaceTiktok} onChangeText={(t) => handleChange('enlaceTiktok', t.trim())}
+            autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={LIM.url}
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" style={errStyle('enlaceTiktok')} placeholder="https://tiktok.com/@..." />
+          <Err campo="enlaceTiktok" pegado />
 
           <Text className="text-xs font-bold text-gray-700 mb-2">Video &quot;¿Qué es la rueda?&quot;</Text>
-          <TextInput value={formData.urlVideoEvento} onChangeText={(t) => handleChange('urlVideoEvento', t)}
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" placeholder="https://youtube.com/..." />
+          <TextInput value={formData.urlVideoEvento} onChangeText={(t) => handleChange('urlVideoEvento', t.trim())}
+            autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={LIM.url}
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm mb-4" style={errStyle('urlVideoEvento')} placeholder="https://youtube.com/..." />
+          <Err campo="urlVideoEvento" pegado />
 
-          <Text className="text-xs font-bold text-gray-700 mb-2">Sobre el Evento</Text>
-          <TextInput value={formData.sobreElEvento} onChangeText={(t) => handleChange('sobreElEvento', t)}
+          <Text className="text-xs font-bold text-gray-700 mb-2">Sobre el Evento (opcional, mín. {LIM.sobreElEvento.min})  {formData.sobreElEvento.length}/{LIM.sobreElEvento.max}</Text>
+          <TextInput value={formData.sobreElEvento} onChangeText={(t) => handleChange('sobreElEvento', t)} maxLength={LIM.sobreElEvento.max}
             multiline textAlignVertical="top"
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm h-24 mb-4" placeholder="Historia detallada..." />
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm h-24 mb-4" style={errStyle('sobreElEvento')} placeholder="Historia detallada..." />
+          <Err campo="sobreElEvento" pegado />
 
-          <Text className="text-xs font-bold text-gray-700 mb-2">Ejes del evento (uno por línea)</Text>
-          <TextInput value={formData.pilaresEvento} onChangeText={(t) => handleChange('pilaresEvento', t)}
+          <Text className="text-xs font-bold text-gray-700 mb-2">Ejes del evento (uno por línea, máx. {LIM.pilares.maxLineas})</Text>
+          <TextInput value={formData.pilaresEvento} onChangeText={(t) => handleChange('pilaresEvento', t)} maxLength={LIM.pilares.maxTotal}
             multiline textAlignVertical="top"
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm h-24" placeholder={'Articulación Estratégica\nInternacionalización'} />
+            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm h-24" style={errStyle('pilaresEvento')} placeholder={'Articulación Estratégica\nInternacionalización'} />
+          <Err campo="pilaresEvento" />
         </View>
 
         {/* ── Logística ── */}
@@ -923,28 +985,33 @@ export default function EventConfigScreen({ navigation }: any) {
               <TouchableOpacity onPress={() => actualizarRangosDia(fecha, [...rangos, { desde: '', hasta: '' }])} className="flex-row items-center gap-1 mt-1"><Plus size={14} color={GREEN} /><Text style={{ color: GREEN, fontSize: 11, fontWeight: '700' }}>Agregar rango</Text></TouchableOpacity>
             </View>;
           })}
+          {errores.horariosReunion ? <View style={{ marginBottom: 12, marginTop: -4 }}><Err campo="horariosReunion" /></View> : null}
           <View className="flex-row gap-3 mb-3">
             <View className="flex-1">
               <Text className="text-xs font-bold text-gray-700 mb-2">Total de mesas *</Text>
-              <TextInput value={formData.cantidadTotalMesasEvento} onChangeText={(t) => handleChange('cantidadTotalMesasEvento', t)}
-                keyboardType="numeric" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" />
+              <TextInput value={formData.cantidadTotalMesasEvento} onChangeText={(t) => handleChange('cantidadTotalMesasEvento', t.replace(/[^0-9]/g, ''))} maxLength={String(LIM.mesas.max).length}
+                keyboardType="number-pad" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" style={errStyle('cantidadTotalMesasEvento')} placeholder={`${LIM.mesas.min}–${LIM.mesas.max}`} />
+              <Err campo="cantidadTotalMesasEvento" />
             </View>
             <View className="flex-1">
               <Text className="text-xs font-bold text-gray-700 mb-2">Cap. p/mesa *</Text>
-              <TextInput value={formData.capacidadPersonasPorMesa} onChangeText={(t) => handleChange('capacidadPersonasPorMesa', t)}
-                keyboardType="numeric" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" />
+              <TextInput value={formData.capacidadPersonasPorMesa} onChangeText={(t) => handleChange('capacidadPersonasPorMesa', t.replace(/[^0-9]/g, ''))} maxLength={String(LIM.capacidad.max).length}
+                keyboardType="number-pad" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" style={errStyle('capacidadPersonasPorMesa')} placeholder={`${LIM.capacidad.min}–${LIM.capacidad.max}`} />
+              <Err campo="capacidadPersonasPorMesa" />
             </View>
           </View>
           <View className="flex-row gap-3">
             <View className="flex-1">
               <Text className="text-[11px] font-bold text-gray-700 mb-2">Duración reunión (min) *</Text>
-              <TextInput value={formData.duracionReunion} onChangeText={(t) => handleChange('duracionReunion', t)}
-                keyboardType="numeric" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" />
+              <TextInput value={formData.duracionReunion} onChangeText={(t) => handleChange('duracionReunion', t.replace(/[^0-9]/g, ''))} maxLength={String(LIM.duracion.max).length}
+                keyboardType="number-pad" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" style={errStyle('duracionReunion')} placeholder={`${LIM.duracion.min}–${LIM.duracion.max}`} />
+              <Err campo="duracionReunion" />
             </View>
             <View className="flex-1">
               <Text className="text-[11px] font-bold text-gray-700 mb-2">Pausa entre citas (min) *</Text>
-              <TextInput value={formData.tiempoEntreReuniones} onChangeText={(t) => handleChange('tiempoEntreReuniones', t)}
-                keyboardType="numeric" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" />
+              <TextInput value={formData.tiempoEntreReuniones} onChangeText={(t) => handleChange('tiempoEntreReuniones', t.replace(/[^0-9]/g, ''))} maxLength={String(LIM.pausa.max).length}
+                keyboardType="number-pad" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" style={errStyle('tiempoEntreReuniones')} placeholder={`${LIM.pausa.min}–${LIM.pausa.max}`} />
+              <Err campo="tiempoEntreReuniones" />
             </View>
           </View>
         </View>
@@ -960,8 +1027,9 @@ export default function EventConfigScreen({ navigation }: any) {
             <Text className="text-[11px] text-gray-600 mt-1">Configura precio, credenciales, modalidad y QR desde la sección Paquetes.</Text>
           </View>
           <Text className="text-xs font-bold text-gray-700 mb-2">Precio por participante adicional (Bs.) *</Text>
-          <TextInput value={formData.costoParticipanteExtra} onChangeText={(t) => handleChange('costoParticipanteExtra', t)}
-            keyboardType="numeric" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" />
+          <TextInput value={formData.costoParticipanteExtra} onChangeText={(t) => handleChange('costoParticipanteExtra', t.replace(/[^0-9]/g, ''))} maxLength={String(LIM.costoExtra.max).length}
+            keyboardType="number-pad" className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm" style={errStyle('costoParticipanteExtra')} />
+          <Err campo="costoParticipanteExtra" />
           <Text className="text-[11px] text-gray-500 mt-2">Se usa únicamente cuando una empresa ya inscrita solicita cupos adicionales.</Text>
         </View>
 
@@ -977,6 +1045,7 @@ export default function EventConfigScreen({ navigation }: any) {
             </TouchableOpacity>
           </View>
 
+          {errores.reglasQR ? <View style={{ marginBottom: 10 }}><Err campo="reglasQR" /></View> : null}
           {!qrHabilitado && (
             <View className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-3">
               <Text className="text-xs font-bold text-amber-800">Configura primero el precio por participante adicional (arriba) para habilitar los QR de pago adicional.</Text>
@@ -997,8 +1066,8 @@ export default function EventConfigScreen({ navigation }: any) {
 
               <Text className="text-xs font-semibold text-gray-600 mb-1.5">Cupos adicionales *</Text>
               <TextInput value={regla.rangoDesde} editable={qrHabilitado}
-                onChangeText={(t) => { handleQRChange(index, 'rangoDesde', t); handleQRChange(index, 'rangoHasta', t); }}
-                keyboardType="numeric" className="bg-white border border-gray-200 rounded-lg px-3 py-2.5 text-sm mb-2" placeholder="Cantidad" />
+                onChangeText={(t) => { const v = t.replace(/[^0-9]/g, ''); handleQRChange(index, 'rangoDesde', v); handleQRChange(index, 'rangoHasta', v); }}
+                maxLength={2} keyboardType="number-pad" className="bg-white border border-gray-200 rounded-lg px-3 py-2.5 text-sm mb-2" placeholder="Cantidad" />
               <Text className="text-xs font-semibold text-gray-600 mb-3">Precio del QR: <Text style={{ color: '#166534', fontWeight: '800' }}>Bs. {precio.toLocaleString('es-BO')}</Text></Text>
 
               <Text className="text-xs font-semibold text-gray-600 mb-1.5">Imagen QR de pago</Text>

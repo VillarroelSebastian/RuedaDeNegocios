@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, UnauthorizedException, ForbiddenException, BadRequestException, Query, OnModuleInit, Req } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Param, UnauthorizedException, ForbiddenException, BadRequestException, Query, OnModuleInit, Req, HttpException } from '@nestjs/common';
+import { validarEvento } from './eventos/validar-evento.js';
 import { AppService } from './app.service.js';
 import { PrismaService } from './prisma/prisma.service.js';
 import { NotificacionesGateway } from './notificaciones/notificaciones.gateway.js';
@@ -2258,8 +2259,69 @@ export class AppController implements OnModuleInit {
     });
   }
 
-  private sanitizeEventoData(body: any) {
-    const orNull = (v: any) => (v === '' || v === undefined ? null : v);
+  // Control completo de los datos de un evento (crear / editar). Usa la misma
+  // función `validarEvento` que la web y la app, más el control de nombre único
+  // que solo puede hacerse aquí. Si hay errores responde 400 con TODOS juntos:
+  // { message: 'texto', errores: [{ campo, mensaje }] }.
+  private async validarEventoOFallar(body: any, eventoId: number | null) {
+    const texto = (v: any) => (v == null ? '' : String(v).trim());
+    // Fechas: sin valor → null (ya no se usa "ahora" como respaldo silencioso).
+    const fecha = (v: any) => {
+      const t = texto(v);
+      if (!t) return null;
+      return new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(t) ? `${t}-04:00` : t);
+    };
+    let horarios: any = body.horariosReunion;
+    if (typeof horarios === 'string') { try { horarios = JSON.parse(horarios); } catch { horarios = [{ fecha: '?', rangos: [{ desde: 'x', hasta: 'x' }] }]; } }
+    const opcional = (v: any) => (v === undefined || v === null || v === '' ? null : v);
+    const errores = validarEvento({
+      nombre: body.nombre, edicion: body.edicion, descripcion: body.descripcion,
+      sobreElEvento: body.sobreElEvento, pilaresEvento: body.pilaresEvento,
+      inicioEvento: fecha(body.fechaInicioEvento), finEvento: fecha(body.fechaFinEvento),
+      inicioInscripciones: fecha(body.fechaInicioSolicitudes), finInscripciones: fecha(body.fechaFinSolicitudes),
+      paisEvento: body.paisEvento, ciudadEvento: body.ciudadEvento,
+      correoContacto: body.correoContacto, telefonoContacto: body.telefonoContacto,
+      enlaceFacebook: body.enlaceFacebook, enlaceInstagram: body.enlaceInstagram,
+      enlaceLinkedIn: body.enlaceLinkedIn, enlaceTiktok: body.enlaceTiktok, urlVideoEvento: body.urlVideoEvento,
+      urlLogoEvento: body.urlLogoEvento, urlLogoForo: body.urlLogoForo, urlImagenMapaRecinto: body.urlImagenMapaRecinto,
+      imagenesCronograma: Array.isArray(body.imagenesCronograma) ? body.imagenesCronograma.filter((u: any) => texto(u)) : [],
+      horarios: Array.isArray(horarios) ? horarios.map((d: any) => ({
+        fecha: texto(d?.fecha), rangos: d?.habilitado === false || !Array.isArray(d?.rangos) ? [] : d.rangos,
+      })) : null,
+      cantidadTotalMesasEvento: body.cantidadTotalMesasEvento, capacidadPersonasPorMesa: body.capacidadPersonasPorMesa,
+      duracionReunion: body.duracionReunion, tiempoEntreReuniones: body.tiempoEntreReuniones,
+      costoParticipanteExtra: body.costoParticipanteExtra,
+      montoBaseIncripcionBolivianos: opcional(body.montoBaseIncripcionBolivianos),
+      cantidadParticipantesIncluidos: opcional(body.cantidadParticipantesIncluidos),
+      maxParticipantesPorEmpresa: opcional(body.maxParticipantesPorEmpresa),
+      reglasQR: Array.isArray(body.reglasQR) ? body.reglasQR.map((r: any) => ({ cupos: r?.rangoDesde, urlQR: r?.urlQR })) : [],
+    }, { esNuevo: eventoId == null });
+
+    const nombre = texto(body.nombre);
+    if (nombre && !errores.some((e) => e.campo === 'nombre')) {
+      const repetido = await this.prisma.evento.findFirst({
+        where: {
+          estaActivo: 1,
+          nombre: { equals: nombre, mode: 'insensitive' },
+          ...(eventoId != null ? { id: { not: eventoId } } : {}),
+        },
+        select: { id: true },
+      });
+      if (repetido) errores.unshift({ campo: 'nombre', mensaje: 'Ya existe otro evento activo con ese nombre.' });
+    }
+    if (errores.length) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: errores.length === 1
+          ? errores[0].mensaje
+          : `Corrige ${errores.length} campos:\n• ${errores.map((e) => e.mensaje).join('\n• ')}`,
+        errores,
+      });
+    }
+  }
+
+  private sanitizeEventoData(body: any, esNuevo: boolean) {
+    const limpio = (v: any) => (v == null ? null : String(v).trim() || null);
     // Varias imágenes de cronograma: lista de URLs (máx. 12). La primera se
     // copia también en la columna anterior para las apps que aún solo leen esa.
     let imagenesCronograma: string | null | undefined;
@@ -2271,18 +2333,15 @@ export class AppController implements OnModuleInit {
     }
     // Los controles datetime-local no incluyen zona horaria. El evento se realiza
     // en Bolivia (UTC-4), por lo que no deben interpretarse con la zona del VPS.
+    // (Las fechas ya fueron exigidas por validarEventoOFallar.)
     const fechaBolivia = (v: any) => {
-      if (!v) return new Date();
       const texto = String(v);
       return new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(texto) ? `${texto}-04:00` : texto);
     };
     const fechaInicioEvento = fechaBolivia(body.fechaInicioEvento);
     const fechaFinEvento = fechaBolivia(body.fechaFinEvento);
-    const fechaInicioInscripciones = body.fechaInicioSolicitudes ? fechaBolivia(body.fechaInicioSolicitudes) : null;
-    const fechaFinInscripciones = body.fechaFinSolicitudes ? fechaBolivia(body.fechaFinSolicitudes) : null;
-    if (fechaInicioInscripciones && fechaFinInscripciones && fechaInicioInscripciones >= fechaFinInscripciones) {
-      throw new BadRequestException('El inicio del período de inscripciones debe ser anterior a su fecha límite.');
-    }
+    const fechaInicioInscripciones = fechaBolivia(body.fechaInicioSolicitudes);
+    const fechaFinInscripciones = fechaBolivia(body.fechaFinSolicitudes);
     const eventoParaHorarios = {
       fechaInicioEvento, fechaFinEvento,
       fechaInicioSolicitudes: fechaInicioInscripciones,
@@ -2307,65 +2366,88 @@ export class AppController implements OnModuleInit {
     ))) {
       throw new BadRequestException('Los horarios de reuniones deben estar dentro del día configurado para la logística.');
     }
+    // Campos que no todos los formularios muestran: si no llegan, al crear se usa
+    // el valor por defecto y al editar se conserva el que ya tenía el evento.
+    const opcionalNum = (v: any, porDefecto: number) => {
+      if (v === undefined || v === null || v === '') return esNuevo ? { valor: porDefecto } : null;
+      return { valor: Number(v) };
+    };
+    const montoBase = opcionalNum(body.montoBaseIncripcionBolivianos, 500);
+    const incluidos = opcionalNum(body.cantidadParticipantesIncluidos, 2);
+    const maxPorEmpresa = opcionalNum(body.maxParticipantesPorEmpresa, 5);
     return {
-      nombre: body.nombre,
-      edicion: body.edicion || '',
-      descripcion: orNull(body.descripcion),
+      nombre: String(body.nombre).trim().replace(/\s+/g, ' '),
+      edicion: String(body.edicion).trim().replace(/\s+/g, ' '),
+      descripcion: limpio(body.descripcion),
       fechaInicioEvento,
       fechaFinEvento,
       fechaInicioSolicitudes: fechaInicioInscripciones,
       fechaFinSolicitudes: fechaFinInscripciones,
-      duracionReunion: Number(body.duracionReunion) || 20,
-      tiempoEntreReuniones: Number(body.tiempoEntreReuniones) || 5,
+      duracionReunion: Number(body.duracionReunion),
+      tiempoEntreReuniones: Number(body.tiempoEntreReuniones),
       ...(horariosReunion !== undefined ? { horariosReunionJson: JSON.stringify(horariosReunion) } : {}),
-      cantidadTotalMesasEvento: Number(body.cantidadTotalMesasEvento) || 50,
-      capacidadPersonasPorMesa: Number(body.capacidadPersonasPorMesa) || 4,
-      montoBaseIncripcionBolivianos: Number(body.montoBaseIncripcionBolivianos) || 500,
-      cantidadParticipantesIncluidos: Number(body.cantidadParticipantesIncluidos) || 2,
-      costoParticipanteExtra: Number(body.costoParticipanteExtra) || 100,
-      maxParticipantesPorEmpresa: Number(body.maxParticipantesPorEmpresa) || 5,
-      urlImagenMapaRecinto: orNull(body.urlImagenMapaRecinto),
-      urlImagenCronogramaCharlas: orNull(body.urlImagenCronogramaCharlas),
+      cantidadTotalMesasEvento: Number(body.cantidadTotalMesasEvento),
+      capacidadPersonasPorMesa: Number(body.capacidadPersonasPorMesa),
+      ...(montoBase ? { montoBaseIncripcionBolivianos: montoBase.valor } : {}),
+      ...(incluidos ? { cantidadParticipantesIncluidos: incluidos.valor } : {}),
+      ...(maxPorEmpresa ? { maxParticipantesPorEmpresa: maxPorEmpresa.valor } : {}),
+      costoParticipanteExtra: Number(body.costoParticipanteExtra),
+      urlImagenMapaRecinto: limpio(body.urlImagenMapaRecinto),
+      urlImagenCronogramaCharlas: limpio(body.urlImagenCronogramaCharlas),
       ...(imagenesCronograma !== undefined ? { imagenesCronograma } : {}),
-      urlLogoEvento: orNull(body.urlLogoEvento),
-      urlLogoForo: orNull(body.urlLogoForo),
-      sobreElEvento: orNull(body.sobreElEvento),
-      urlVideoEvento: orNull(body.urlVideoEvento),
-      pilaresEvento: orNull(body.pilaresEvento),
-      correoContacto: orNull(body.correoContacto),
-      telefonoContacto: orNull(body.telefonoContacto),
-      enlaceFacebook: orNull(body.enlaceFacebook),
-      enlaceInstagram: orNull(body.enlaceInstagram),
-      enlaceLinkedIn: orNull(body.enlaceLinkedIn),
-      enlaceTiktok: orNull(body.enlaceTiktok),
-      ciudadEvento: orNull(body.ciudadEvento),
-      paisEvento: orNull(body.paisEvento),
+      urlLogoEvento: limpio(body.urlLogoEvento),
+      urlLogoForo: limpio(body.urlLogoForo),
+      sobreElEvento: limpio(body.sobreElEvento),
+      urlVideoEvento: limpio(body.urlVideoEvento),
+      pilaresEvento: limpio(body.pilaresEvento),
+      correoContacto: limpio(body.correoContacto)?.toLowerCase() ?? null,
+      telefonoContacto: limpio(body.telefonoContacto),
+      enlaceFacebook: limpio(body.enlaceFacebook),
+      enlaceInstagram: limpio(body.enlaceInstagram),
+      enlaceLinkedIn: limpio(body.enlaceLinkedIn),
+      enlaceTiktok: limpio(body.enlaceTiktok),
+      ciudadEvento: limpio(body.ciudadEvento),
+      paisEvento: limpio(body.paisEvento),
     };
   }
 
-  private sanitizeReglasQR(reglasQR: any[]) {
-    return reglasQR.map((r: any) => ({
-      rangoDesde: Number(r.rangoDesde) || 1,
-      rangoHasta: Number(r.rangoHasta) || 1,
-      monto: Number(r.monto) || 0,
-      urlQR: r.urlQR || '',
-    }));
+  // Cada fila es un QR para una cantidad exacta de cupos adicionales. El monto
+  // lo calcula el servidor (cupos × precio por participante), no se confía en
+  // el enviado. Con precio 0 no se guardan QR adicionales.
+  private sanitizeReglasQR(reglasQR: any, costoParticipanteExtra: number) {
+    if (!Array.isArray(reglasQR) || costoParticipanteExtra <= 0) return [];
+    return reglasQR
+      .map((r: any) => ({
+        rangoDesde: Number(r.rangoDesde),
+        rangoHasta: Number(r.rangoDesde),
+        monto: Number(r.rangoDesde) * costoParticipanteExtra,
+        urlQR: String(r.urlQR).trim(),
+      }))
+      .sort((a, b) => a.rangoDesde - b.rangoDesde);
+  }
+
+  private errorEvento(error: unknown): never {
+    if (error instanceof HttpException) throw error;
+    throw new BadRequestException(error instanceof Error ? error.message : JSON.stringify(error));
   }
 
   @Post('admin/eventos')
   async createEvento(@Body() body: any) {
     try {
-      const eventoData = this.sanitizeEventoData(body);
-      const reglasQR = body.reglasQR;
+      await this.validarEventoOFallar(body, null);
+      const eventoData = this.sanitizeEventoData(body, true);
       const evento = await this.prisma.evento.create({
         data: {
           ...eventoData,
+          montoBaseIncripcionBolivianos: eventoData.montoBaseIncripcionBolivianos ?? 500,
+          cantidadParticipantesIncluidos: eventoData.cantidadParticipantesIncluidos ?? 2,
+          maxParticipantesPorEmpresa: eventoData.maxParticipantesPorEmpresa ?? 5,
           estaActivo: 1,
           // Un evento nuevo no se publica automáticamente: primero debe tener
           // al menos un paquete y luego el administrador lo activa explícitamente.
           esPrincipal: 0,
           eventoreglaqr: {
-            create: reglasQR && reglasQR.length > 0 ? this.sanitizeReglasQR(reglasQR) : [],
+            create: this.sanitizeReglasQR(body.reglasQR, eventoData.costoParticipanteExtra),
           },
         },
         include: { eventoreglaqr: true },
@@ -2373,7 +2455,7 @@ export class AppController implements OnModuleInit {
       await this.sincronizarMesasEvento(evento.id, evento.cantidadTotalMesasEvento, evento.capacidadPersonasPorMesa);
       return evento;
     } catch (error) {
-      throw new BadRequestException(error instanceof Error ? error.message : JSON.stringify(error));
+      this.errorEvento(error);
     }
   }
 
@@ -2381,21 +2463,25 @@ export class AppController implements OnModuleInit {
   async updateEvento(@Param('id') id: string, @Body() body: any) {
     try {
       const eventId = Number(id);
-      const eventoData = this.sanitizeEventoData(body);
-      const reglasQR = body.reglasQR;
+      if (!Number.isInteger(eventId) || eventId <= 0) throw new BadRequestException('Evento no válido.');
+      const existente = await this.prisma.evento.findFirst({ where: { id: eventId, estaActivo: 1 }, select: { id: true } });
+      if (!existente) throw new BadRequestException('El evento no existe o fue eliminado.');
+      await this.validarEventoOFallar(body, eventId);
+      const eventoData = this.sanitizeEventoData(body, false);
 
       await this.prisma.evento.update({ where: { id: eventId }, data: eventoData });
       await this.sincronizarMesasEvento(eventId, eventoData.cantidadTotalMesasEvento, eventoData.capacidadPersonasPorMesa);
 
-      if (reglasQR && Array.isArray(reglasQR)) {
+      if (Array.isArray(body.reglasQR) || eventoData.costoParticipanteExtra <= 0) {
         // Eliminación lógica: se desactivan las reglas anteriores y se crean las nuevas
         await this.prisma.eventoreglaqr.updateMany({
           where: { evento_id: eventId, estadoActivo: 1 },
           data: { estadoActivo: 0, fechaModificacion: new Date() },
         });
-        if (reglasQR.length > 0) {
+        const nuevas = this.sanitizeReglasQR(body.reglasQR, eventoData.costoParticipanteExtra);
+        if (nuevas.length > 0) {
           await this.prisma.eventoreglaqr.createMany({
-            data: this.sanitizeReglasQR(reglasQR).map((r) => ({ ...r, evento_id: eventId })),
+            data: nuevas.map((r) => ({ ...r, evento_id: eventId })),
           });
         }
       }
@@ -2405,7 +2491,7 @@ export class AppController implements OnModuleInit {
         include: { eventoreglaqr: { where: { estadoActivo: 1 }, orderBy: { rangoDesde: 'asc' } } },
       });
     } catch (error) {
-      throw new BadRequestException(error instanceof Error ? error.message : JSON.stringify(error));
+      this.errorEvento(error);
     }
   }
 

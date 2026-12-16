@@ -10,7 +10,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text,
-  StyleSheet, Pressable, ActivityIndicator, BackHandler,
+  StyleSheet, Pressable, ActivityIndicator, BackHandler, ScrollView,
 } from 'react-native';
 import { CheckCircle, XCircle, AlertTriangle, HelpCircle, Info } from 'lucide-react-native';
 import ButtonLabel from './ButtonLabel';
@@ -163,7 +163,9 @@ export function AppModal({
 
             {/* Texto */}
             <Text style={s.title}>{typeof title === 'string' ? title : JSON.stringify(title)}</Text>
-            <Text style={s.message}>{typeof message === 'string' ? message : JSON.stringify(message)}</Text>
+            <ScrollView style={{ maxHeight: 320, alignSelf: 'stretch' }} contentContainerStyle={{ flexGrow: 0 }}>
+              <Text style={s.message}>{typeof message === 'string' ? message : JSON.stringify(message)}</Text>
+            </ScrollView>
 
             {/* Botones */}
             <View style={[s.btns, type === 'confirm' && s.btnsRow]}>

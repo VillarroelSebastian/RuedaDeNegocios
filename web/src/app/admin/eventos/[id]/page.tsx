@@ -6,6 +6,7 @@ import { useRouter, useParams } from 'next/navigation';
 import styles from './ConfiguracionEvento.module.css';
 import Modal, { useModal } from '@/components/ui/Modal';
 import TelefonoInput from "@/components/TelefonoInput";
+import { validarEvento, LIMITES_EVENTO as LIM, type ErrorCampo } from "@/lib/validarEvento";
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3334";
 
 type DiaReunion = { fecha: string; habilitado: boolean; rangos: { desde: string; hasta: string }[] };
@@ -109,6 +110,27 @@ export default function ConfiguracionDeEventoPage() {
   const [uploadingField, setUploadingField] = useState<string | null>(null);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
   const { modal, generation, showModal, closeModal } = useModal();
+  // Errores por campo (mismo validador que el backend). Se muestran en rojo
+  // debajo de cada campo y se limpian al corregirlo.
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  const limpiarError = (campo: string) => setErrores(prev => {
+    if (!prev[campo]) return prev;
+    const { [campo]: _quitado, ...resto } = prev;
+    return resto;
+  });
+  const errStyle = (campo: string): React.CSSProperties | undefined =>
+    errores[campo] ? { borderColor: '#dc2626', background: '#fef2f2' } : undefined;
+  const ErrorTexto = ({ campo }: { campo: string }) =>
+    errores[campo] ? <p role="alert" style={{ color: '#dc2626', fontSize: 12, marginTop: 4, fontWeight: 600 }}>{errores[campo]}</p> : null;
+  const Contador = ({ valor, max }: { valor: string; max: number }) => (
+    <p style={{ fontSize: 11, color: valor.length > max ? '#dc2626' : '#9ca3af', marginTop: 2, textAlign: 'right' }}>{valor.length}/{max}</p>
+  );
+  const mostrarErrores = (lista: ErrorCampo[]) => {
+    setErrores(Object.fromEntries(lista.map(e => [e.campo, e.mensaje])));
+    showModal('warning', lista.length === 1 ? 'Revisa este campo' : `Revisa ${lista.length} campos`,
+      lista.map(e => `• ${e.mensaje}`).join('\n'));
+    setTimeout(() => document.querySelector(`[data-campo="${lista[0].campo}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  };
 
   useEffect(() => {
     if (isNew) return;
@@ -132,12 +154,12 @@ export default function ConfiguracionDeEventoPage() {
             fechaInicioSolicitudes: data.fechaInicioSolicitudes ? fechaHoraBolivia(data.fechaInicioSolicitudes) : '',
             fechaFinSolicitudes: data.fechaFinSolicitudes ? fechaHoraBolivia(data.fechaFinSolicitudes) : '',
             duracionReunion: data.duracionReunion || 20,
-            tiempoEntreReuniones: data.tiempoEntreReuniones || 5,
+            tiempoEntreReuniones: data.tiempoEntreReuniones ?? 5,
             cantidadTotalMesasEvento: data.cantidadTotalMesasEvento || 50,
             capacidadPersonasPorMesa: data.capacidadPersonasPorMesa || 4,
             montoBaseIncripcionBolivianos: Number(data.montoBaseIncripcionBolivianos) || 500,
             cantidadParticipantesIncluidos: data.cantidadParticipantesIncluidos || 2,
-            costoParticipanteExtra: data.costoParticipanteExtra || 100,
+            costoParticipanteExtra: data.costoParticipanteExtra ?? 100,
             urlImagenMapaRecinto: data.urlImagenMapaRecinto || '',
             urlImagenCronogramaCharlas: data.urlImagenCronogramaCharlas || '',
             imagenesCronograma: Array.isArray(data.imagenesCronograma) ? data.imagenesCronograma : [],
@@ -178,6 +200,7 @@ export default function ConfiguracionDeEventoPage() {
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value, type } = e.target;
+    limpiarError(name);
     setFormData(prev => ({
       ...prev,
       [name]: type === 'number' ? Number(value) : value
@@ -188,6 +211,7 @@ export default function ConfiguracionDeEventoPage() {
     const newRules = [...reglasQR];
     (newRules[index] as any)[field] = value;
     setReglasQR(newRules);
+    limpiarError('reglasQR');
   };
 
   const addRule = () => {
@@ -254,8 +278,10 @@ export default function ConfiguracionDeEventoPage() {
           const newRules = [...reglasQR];
           (newRules[index] as any).urlQR = data.url;
           setReglasQR(newRules);
+          limpiarError('reglasQR');
         } else {
           setFormData(prev => ({ ...prev, [fieldName]: data.url }));
+          limpiarError(fieldName);
         }
       } else {
         showModal('error', 'Error de Carga', 'Respuesta inesperada al subir imagen.');
@@ -269,16 +295,6 @@ export default function ConfiguracionDeEventoPage() {
 
 
   const handleSave = async () => {
-    if (!formData.nombre || !formData.fechaInicioEvento || !formData.fechaFinEvento) {
-      showModal('warning', 'Campos Obligatorios', 'Por favor completa: Nombre del evento, Fecha de inicio y Fecha de fin.');
-      return;
-    }
-    
-    if (formData.duracionReunion <= 0 || formData.cantidadTotalMesasEvento <= 0) {
-      showModal('warning', 'Datos Inválidos', 'La duración de reunión y la cantidad de mesas deben ser mayores a 0.');
-      return;
-    }
-
     const inicioLogistica = formData.fechaInicioEvento;
     const finLogistica = formData.fechaFinEvento;
     const fechasEvento = fechasEntre(inicioLogistica, finLogistica);
@@ -288,16 +304,19 @@ export default function ConfiguracionDeEventoPage() {
     const horariosNormalizados = fechasEvento.map((fecha) => porFecha.get(fecha) ?? {
       fecha, habilitado: true, rangos: [{ desde: desdeDefault, hasta: hastaDefault }],
     });
-    if (horariosNormalizados.some((dia) => !dia.rangos.length || dia.rangos.some((r) =>
-      !HORA_24_VALIDA.test(r.desde) || !HORA_24_VALIDA.test(r.hasta) || r.desde >= r.hasta
-    ))) {
-      showModal('warning', 'Horarios incompletos', 'Usa el formato de 24 horas HH:mm (por ejemplo, 13:00) y configura al menos un rango válido por día.');
-      return;
-    }
-    if (formData.fechaInicioSolicitudes && formData.fechaFinSolicitudes && formData.fechaInicioSolicitudes >= formData.fechaFinSolicitudes) {
-      showModal('warning', 'Período de inscripción inválido', 'El inicio del período de inscripciones debe ser anterior a la fecha límite.');
-      return;
-    }
+    const comoFecha = (v: string) => (v ? new Date(`${v}:00-04:00`) : null);
+    const qrActivo = Number(formData.costoParticipanteExtra) > 0;
+    const lista = validarEvento({
+      ...formData,
+      inicioEvento: comoFecha(formData.fechaInicioEvento),
+      finEvento: comoFecha(formData.fechaFinEvento),
+      inicioInscripciones: comoFecha(formData.fechaInicioSolicitudes),
+      finInscripciones: comoFecha(formData.fechaFinSolicitudes),
+      horarios: fechasEvento.length ? horariosNormalizados : null,
+      reglasQR: qrActivo ? reglasQR.map(r => ({ cupos: r.rangoDesde, urlQR: r.urlQR })) : [],
+    }, { esNuevo: isNew });
+    if (lista.length) { mostrarErrores(lista); return; }
+    setErrores({});
     if (savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
@@ -340,7 +359,7 @@ export default function ConfiguracionDeEventoPage() {
       // Ya no son "rangos": cada fila es un QR para una cantidad exacta de
       // cupos adicionales (rangoDesde === rangoHasta), con precio calculado
       // solo a partir de costoParticipanteExtra.
-      reglasQR: reglasQR.map(r => ({
+      reglasQR: (Number(formData.costoParticipanteExtra) > 0 ? reglasQR : []).map(r => ({
         rangoDesde: Number(r.rangoDesde),
         rangoHasta: Number(r.rangoDesde),
         monto: Number(r.rangoDesde) * Number(formData.costoParticipanteExtra),
@@ -374,8 +393,12 @@ export default function ConfiguracionDeEventoPage() {
         if (sinPaquetes) setTimeout(() => router.push(`/admin/paquetes?eventoId=${eventoId}`), 1800);
       } else {
         const errorData = await res.json().catch(() => null);
-        const msg = errorData?.message || 'Error desconocido del servidor.';
-        showModal('error', 'Error al Guardar', msg);
+        if (Array.isArray(errorData?.errores) && errorData.errores.length) {
+          mostrarErrores(errorData.errores);
+        } else {
+          const msg = errorData?.message || 'Error desconocido del servidor.';
+          showModal('error', 'Error al Guardar', Array.isArray(msg) ? msg.join('\n') : msg);
+        }
       }
     } catch (err) {
       showModal('error', 'Sin Conexión', 'No se pudo conectar con el servidor. Verifica tu conexión.');
@@ -399,9 +422,12 @@ export default function ConfiguracionDeEventoPage() {
     };
   });
 
-  const guardarDiasEnEstado = (dias: DiaReunion[]) => setHorariosReunion(dias.map((dia) => ({
-    ...dia, rangos: dia.rangos.map((r) => ({ ...r })),
-  })));
+  const guardarDiasEnEstado = (dias: DiaReunion[]) => {
+    limpiarError('horariosReunion');
+    setHorariosReunion(dias.map((dia) => ({
+      ...dia, rangos: dia.rangos.map((r) => ({ ...r })),
+    })));
+  };
 
   const copiarPrimerDia = () => {
     if (!diasReunion.length) return;
@@ -435,63 +461,78 @@ export default function ConfiguracionDeEventoPage() {
           </div>
           
           <div className={styles.grid + " " + styles.grid3Lg}>
-            <div className={styles.colSpan2}>
+            <div className={styles.colSpan2} data-campo="nombre">
               <label className={styles.label}>Nombre del evento *</label>
-              <input required type="text" name="nombre" value={formData.nombre} onChange={handleChange} className={styles.input} placeholder="Rueda de Negocios" />
+              <input required type="text" name="nombre" maxLength={LIM.nombre.max} value={formData.nombre} onChange={handleChange} className={styles.input} style={errStyle('nombre')} placeholder="Rueda de Negocios" />
+              <ErrorTexto campo="nombre" />
             </div>
-            <div>
-              <label className={styles.label}>Edición</label>
-              <input type="text" name="edicion" value={formData.edicion} onChange={handleChange} className={styles.input} placeholder="Ej. 2026" />
+            <div data-campo="edicion">
+              <label className={styles.label}>Edición *</label>
+              <input required type="text" name="edicion" maxLength={LIM.edicion.max} value={formData.edicion} onChange={handleChange} className={styles.input} style={errStyle('edicion')} placeholder="Ej. 2026 o 1.ª edición" />
+              <ErrorTexto campo="edicion" />
             </div>
-            <div className={styles.colSpanAll}>
-              <label className={styles.label}>Descripción General</label>
-              <textarea name="descripcion" value={formData.descripcion} onChange={handleChange} className={styles.input + " " + styles.textarea} placeholder="Añada detalles del evento..." />
+            <div className={styles.colSpanAll} data-campo="descripcion">
+              <label className={styles.label}>Descripción General (opcional, mín. {LIM.descripcion.min} caracteres)</label>
+              <textarea name="descripcion" maxLength={LIM.descripcion.max} value={formData.descripcion} onChange={handleChange} className={styles.input + " " + styles.textarea} style={errStyle('descripcion')} placeholder="Añada detalles del evento..." />
+              <Contador valor={formData.descripcion} max={LIM.descripcion.max} />
+              <ErrorTexto campo="descripcion" />
             </div>
 
             <div className={styles.colSpanAll + " " + styles.datesGrid}>
-              <div>
+              <div data-campo="fechaInicioEvento">
                 <label className={styles.label}>Inicio del evento *</label>
-                <input required type="datetime-local" lang="es-BO" name="fechaInicioEvento" value={formData.fechaInicioEvento} onChange={handleChange} className={styles.input} />
+                <input required type="datetime-local" lang="es-BO" name="fechaInicioEvento" value={formData.fechaInicioEvento} onChange={handleChange} className={styles.input} style={errStyle('fechaInicioEvento')} />
+                <ErrorTexto campo="fechaInicioEvento" />
               </div>
-              <div>
+              <div data-campo="fechaFinEvento">
                 <label className={styles.label}>Fin del evento *</label>
-                <input required type="datetime-local" lang="es-BO" name="fechaFinEvento" value={formData.fechaFinEvento} onChange={handleChange} className={styles.input} />
+                <input required type="datetime-local" lang="es-BO" name="fechaFinEvento" value={formData.fechaFinEvento} onChange={handleChange} className={styles.input} style={errStyle('fechaFinEvento')} />
+                <ErrorTexto campo="fechaFinEvento" />
               </div>
-              <div>
-                <label className={styles.label}>Inicio de inscripciones</label>
-                <input type="datetime-local" lang="es-BO" name="fechaInicioSolicitudes" value={formData.fechaInicioSolicitudes} onChange={handleChange} className={styles.input} />
+              <div data-campo="fechaInicioSolicitudes">
+                <label className={styles.label}>Inicio de inscripciones *</label>
+                <input required type="datetime-local" lang="es-BO" name="fechaInicioSolicitudes" value={formData.fechaInicioSolicitudes} onChange={handleChange} className={styles.input} style={errStyle('fechaInicioSolicitudes')} />
+                <ErrorTexto campo="fechaInicioSolicitudes" />
                 <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>Su fecha define el primer día de la logística; la hora controla la apertura de inscripciones.</p>
               </div>
-              <div>
-                <label className={styles.label}>Fin de inscripciones</label>
-                <input type="datetime-local" lang="es-BO" name="fechaFinSolicitudes" value={formData.fechaFinSolicitudes} onChange={handleChange} className={styles.input} />
+              <div data-campo="fechaFinSolicitudes">
+                <label className={styles.label}>Fin de inscripciones *</label>
+                <input required type="datetime-local" lang="es-BO" name="fechaFinSolicitudes" value={formData.fechaFinSolicitudes} onChange={handleChange} className={styles.input} style={errStyle('fechaFinSolicitudes')} />
+                <ErrorTexto campo="fechaFinSolicitudes" />
                 <p style={{ fontSize: 12, color: '#9ca3af', marginTop: 4 }}>Su fecha define el último día de la logística; la hora controla el cierre de inscripciones.</p>
               </div>
             </div>
-            <div>
+            <div data-campo="paisEvento">
               <label className={styles.label}>País del evento</label>
               <select
                 name="paisEvento"
                 value={formData.paisEvento}
-                onChange={(e) => setFormData(prev => ({ ...prev, paisEvento: e.target.value, ciudadEvento: '' }))}
+                onChange={(e) => { limpiarError('paisEvento'); limpiarError('ciudadEvento'); setFormData(prev => ({ ...prev, paisEvento: e.target.value, ciudadEvento: '' })); }}
                 className={styles.input}
+                style={errStyle('paisEvento')}
               >
                 <option value="">Selecciona un país</option>
                 {Object.keys(SOUTH_AMERICA).map(p => <option key={p} value={p}>{p}</option>)}
               </select>
+              <ErrorTexto campo="paisEvento" />
             </div>
-            <div>
-              <label className={styles.label}>Ciudad del evento</label>
+            <div data-campo="ciudadEvento">
+              <label className={styles.label}>Ciudad del evento{formData.paisEvento ? ' *' : ''}</label>
               <select
                 name="ciudadEvento"
                 value={formData.ciudadEvento}
                 onChange={handleChange}
                 className={styles.input}
+                style={errStyle('ciudadEvento')}
                 disabled={!formData.paisEvento}
               >
                 <option value="">{formData.paisEvento ? 'Selecciona una ciudad' : 'Selecciona un país primero'}</option>
                 {(SOUTH_AMERICA[formData.paisEvento] ?? []).map(c => <option key={c} value={c}>{c}</option>)}
+                {formData.ciudadEvento && !(SOUTH_AMERICA[formData.paisEvento] ?? []).includes(formData.ciudadEvento) && (
+                  <option value={formData.ciudadEvento}>{formData.ciudadEvento} (no válida)</option>
+                )}
               </select>
+              <ErrorTexto campo="ciudadEvento" />
             </div>
           </div>
 
@@ -518,6 +559,7 @@ export default function ConfiguracionDeEventoPage() {
                     <img src={formData.urlImagenMapaRecinto} alt="Mapa" style={{width: '100%', height: '100%', objectFit: 'contain'}} />
                   </div>
                 )}
+                <ErrorTexto campo="urlImagenMapaRecinto" />
               </div>
               
               <div>
@@ -549,6 +591,8 @@ export default function ConfiguracionDeEventoPage() {
                     ))}
                   </div>
                 )}
+                <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 4 }}>{formData.imagenesCronograma.length}/{LIM.imagenesCronograma} imágenes</p>
+                <ErrorTexto campo="imagenesCronograma" />
               </div>
             </div>
           </div>
@@ -562,13 +606,15 @@ export default function ConfiguracionDeEventoPage() {
           </div>
           
           <div className={styles.grid + " " + styles.grid3Lg} style={{marginBottom: '1.5rem'}}>
-            <div>
+            <div data-campo="correoContacto">
               <label className={styles.label}>Correo de Contacto</label>
-              <input type="email" name="correoContacto" value={formData.correoContacto} onChange={handleChange} className={styles.input} placeholder="info@ejemplo.com" />
+              <input type="email" name="correoContacto" maxLength={LIM.correo} value={formData.correoContacto} onChange={handleChange} className={styles.input} style={errStyle('correoContacto')} placeholder="info@ejemplo.com" />
+              <ErrorTexto campo="correoContacto" />
             </div>
-            <div>
+            <div data-campo="telefonoContacto">
               <label className={styles.label}>Teléfono/WhatsApp</label>
-              <TelefonoInput value={formData.telefonoContacto} onChange={(v) => setFormData((f: any) => ({ ...f, telefonoContacto: v }))} className={styles.input} />
+              <TelefonoInput value={formData.telefonoContacto} onChange={(v) => { limpiarError('telefonoContacto'); setFormData((f: any) => ({ ...f, telefonoContacto: v })); }} className={styles.input} />
+              <ErrorTexto campo="telefonoContacto" />
             </div>
             <div>
               <label className={styles.label}>Logo del Evento</label>
@@ -587,6 +633,7 @@ export default function ConfiguracionDeEventoPage() {
                   <img src={formData.urlLogoEvento} alt="Logo" style={{width: '100%', height: '100%', objectFit: 'contain'}} />
                 </div>
               )}
+              <ErrorTexto campo="urlLogoEvento" />
             </div>
             <div>
               <label className={styles.label}>Logo del Foro</label>
@@ -606,43 +653,53 @@ export default function ConfiguracionDeEventoPage() {
                   <img src={formData.urlLogoForo} alt="Logo del foro" style={{width: '100%', height: '100%', objectFit: 'contain'}} />
                 </div>
               )}
+              <ErrorTexto campo="urlLogoForo" />
             </div>
           </div>
 
           <div className={styles.grid + " " + styles.grid3Lg}>
-            <div>
+            <div data-campo="enlaceFacebook">
               <label className={styles.label}>Enlace Facebook</label>
-              <input type="text" name="enlaceFacebook" value={formData.enlaceFacebook} onChange={handleChange} className={styles.input} placeholder="https://facebook.com/..." />
+              <input type="url" name="enlaceFacebook" maxLength={LIM.url} value={formData.enlaceFacebook} onChange={handleChange} className={styles.input} style={errStyle('enlaceFacebook')} placeholder="https://facebook.com/..." />
+              <ErrorTexto campo="enlaceFacebook" />
             </div>
-            <div>
+            <div data-campo="enlaceInstagram">
               <label className={styles.label}>Enlace Instagram</label>
-              <input type="text" name="enlaceInstagram" value={formData.enlaceInstagram} onChange={handleChange} className={styles.input} placeholder="https://instagram.com/..." />
+              <input type="url" name="enlaceInstagram" maxLength={LIM.url} value={formData.enlaceInstagram} onChange={handleChange} className={styles.input} style={errStyle('enlaceInstagram')} placeholder="https://instagram.com/..." />
+              <ErrorTexto campo="enlaceInstagram" />
             </div>
-            <div>
+            <div data-campo="enlaceLinkedIn">
               <label className={styles.label}>Enlace LinkedIn</label>
-              <input type="text" name="enlaceLinkedIn" value={formData.enlaceLinkedIn} onChange={handleChange} className={styles.input} placeholder="https://linkedin.com/company/..." />
+              <input type="url" name="enlaceLinkedIn" maxLength={LIM.url} value={formData.enlaceLinkedIn} onChange={handleChange} className={styles.input} style={errStyle('enlaceLinkedIn')} placeholder="https://linkedin.com/company/..." />
+              <ErrorTexto campo="enlaceLinkedIn" />
             </div>
           </div>
 
           <div className={styles.grid + " " + styles.grid3Lg} style={{marginTop: '1rem'}}>
-            <div>
+            <div data-campo="enlaceTiktok">
               <label className={styles.label}>Enlace TikTok</label>
-              <input type="text" name="enlaceTiktok" value={formData.enlaceTiktok} onChange={handleChange} className={styles.input} placeholder="https://tiktok.com/@..." />
+              <input type="url" name="enlaceTiktok" maxLength={LIM.url} value={formData.enlaceTiktok} onChange={handleChange} className={styles.input} style={errStyle('enlaceTiktok')} placeholder="https://tiktok.com/@..." />
+              <ErrorTexto campo="enlaceTiktok" />
             </div>
-            <div>
+            <div data-campo="urlVideoEvento">
               <label className={styles.label}>Video &quot;¿Qué es la rueda?&quot;</label>
-              <input type="text" name="urlVideoEvento" value={formData.urlVideoEvento} onChange={handleChange} className={styles.input} placeholder="https://youtube.com/..." />
+              <input type="url" name="urlVideoEvento" maxLength={LIM.url} value={formData.urlVideoEvento} onChange={handleChange} className={styles.input} style={errStyle('urlVideoEvento')} placeholder="https://youtube.com/..." />
+              <ErrorTexto campo="urlVideoEvento" />
             </div>
           </div>
 
-          <div style={{marginTop: '1rem'}}>
-            <label className={styles.label}>Sobre el Evento (Texto Pestaña)</label>
-            <textarea name="sobreElEvento" value={formData.sobreElEvento} onChange={handleChange} className={styles.input + " " + styles.textarea} placeholder="Historia detallada, visión o texto largo para mostrar públicamente..." style={{height: '100px'}} />
+          <div style={{marginTop: '1rem'}} data-campo="sobreElEvento">
+            <label className={styles.label}>Sobre el Evento (Texto Pestaña, opcional, mín. {LIM.sobreElEvento.min} caracteres)</label>
+            <textarea name="sobreElEvento" maxLength={LIM.sobreElEvento.max} value={formData.sobreElEvento} onChange={handleChange} className={styles.input + " " + styles.textarea} placeholder="Historia detallada, visión o texto largo para mostrar públicamente..." style={{height: '100px', ...errStyle('sobreElEvento')}} />
+            <Contador valor={formData.sobreElEvento} max={LIM.sobreElEvento.max} />
+            <ErrorTexto campo="sobreElEvento" />
           </div>
 
-          <div style={{marginTop: '1rem'}}>
-            <label className={styles.label}>Ejes del evento (uno por línea)</label>
-            <textarea name="pilaresEvento" value={formData.pilaresEvento} onChange={handleChange} className={styles.input + " " + styles.textarea} placeholder={"Articulación Estratégica\nInternacionalización\nOportunidades de Negocio"} style={{height: '100px'}} />
+          <div style={{marginTop: '1rem'}} data-campo="pilaresEvento">
+            <label className={styles.label}>Ejes del evento (uno por línea, máx. {LIM.pilares.maxLineas})</label>
+            <textarea name="pilaresEvento" maxLength={LIM.pilares.maxTotal} value={formData.pilaresEvento} onChange={handleChange} className={styles.input + " " + styles.textarea} placeholder={"Articulación Estratégica\nInternacionalización\nOportunidades de Negocio"} style={{height: '100px', ...errStyle('pilaresEvento')}} />
+            <Contador valor={formData.pilaresEvento} max={LIM.pilares.maxTotal} />
+            <ErrorTexto campo="pilaresEvento" />
           </div>
         </div>
 
@@ -652,7 +709,7 @@ export default function ConfiguracionDeEventoPage() {
             <LayoutGrid className={styles.icon} />
             <h2 className={styles.sectionTitle}>Logística de Reuniones</h2>
           </div>
-          <div style={{ marginBottom: '1.25rem', padding: '1rem', border: '1px solid #dcfce7', borderRadius: '12px', background: '#f0fdf4' }}>
+          <div data-campo="horariosReunion" style={{ marginBottom: '1.25rem', padding: '1rem', border: `1px solid ${errores.horariosReunion ? '#dc2626' : '#dcfce7'}`, borderRadius: '12px', background: '#f0fdf4' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
               <div>
                 <p style={{ fontWeight: 700, color: '#166534', fontSize: '0.875rem' }}>Horarios disponibles para reuniones *</p>
@@ -687,24 +744,36 @@ export default function ConfiguracionDeEventoPage() {
                     style={{ color: '#449D3A', fontSize: '0.75rem', fontWeight: 700, marginTop: '0.6rem' }}>+ Agregar rango</button>
                 </div>
               ))}
+              {diasReunion.length === 0 && (
+                <p style={{ fontSize: '0.8rem', color: '#6b7280' }}>Define primero el inicio y fin del evento para configurar los horarios.</p>
+              )}
             </div>
+            <ErrorTexto campo="horariosReunion" />
           </div>
           <div className={styles.grid + " " + styles.grid4Lg}>
-            <div>
-              <label className={styles.label}>Mesas Totales</label>
-              <input type="number" name="cantidadTotalMesasEvento" value={formData.cantidadTotalMesasEvento} onChange={handleChange} className={styles.input} />
+            <div data-campo="cantidadTotalMesasEvento">
+              <label className={styles.label}>Mesas Totales *</label>
+              <input required type="number" step={1} min={LIM.mesas.min} max={LIM.mesas.max} name="cantidadTotalMesasEvento" value={formData.cantidadTotalMesasEvento} onChange={handleChange} className={styles.input} style={errStyle('cantidadTotalMesasEvento')} />
+              <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Entre {LIM.mesas.min} y {LIM.mesas.max}</p>
+              <ErrorTexto campo="cantidadTotalMesasEvento" />
             </div>
-            <div>
-              <label className={styles.label}>Capacidad por mesa</label>
-              <input type="number" name="capacidadPersonasPorMesa" value={formData.capacidadPersonasPorMesa} onChange={handleChange} className={styles.input} />
+            <div data-campo="capacidadPersonasPorMesa">
+              <label className={styles.label}>Capacidad por mesa *</label>
+              <input required type="number" step={1} min={LIM.capacidad.min} max={LIM.capacidad.max} name="capacidadPersonasPorMesa" value={formData.capacidadPersonasPorMesa} onChange={handleChange} className={styles.input} style={errStyle('capacidadPersonasPorMesa')} />
+              <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Entre {LIM.capacidad.min} y {LIM.capacidad.max}</p>
+              <ErrorTexto campo="capacidadPersonasPorMesa" />
             </div>
-            <div>
-              <label className={styles.label}>Duración reunión (min)</label>
-              <input type="number" name="duracionReunion" value={formData.duracionReunion} onChange={handleChange} className={styles.input} />
+            <div data-campo="duracionReunion">
+              <label className={styles.label}>Duración reunión (min) *</label>
+              <input required type="number" step={1} min={LIM.duracion.min} max={LIM.duracion.max} name="duracionReunion" value={formData.duracionReunion} onChange={handleChange} className={styles.input} style={errStyle('duracionReunion')} />
+              <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Entre {LIM.duracion.min} y {LIM.duracion.max}</p>
+              <ErrorTexto campo="duracionReunion" />
             </div>
-            <div>
-              <label className={styles.label}>Pausa entre citas (min)</label>
-              <input type="number" name="tiempoEntreReuniones" value={formData.tiempoEntreReuniones} onChange={handleChange} className={styles.input} />
+            <div data-campo="tiempoEntreReuniones">
+              <label className={styles.label}>Pausa entre citas (min) *</label>
+              <input required type="number" step={1} min={LIM.pausa.min} max={LIM.pausa.max} name="tiempoEntreReuniones" value={formData.tiempoEntreReuniones} onChange={handleChange} className={styles.input} style={errStyle('tiempoEntreReuniones')} />
+              <p style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>Entre {LIM.pausa.min} y {LIM.pausa.max}</p>
+              <ErrorTexto campo="tiempoEntreReuniones" />
             </div>
           </div>
         </div>
@@ -727,9 +796,10 @@ export default function ConfiguracionDeEventoPage() {
                 </button>
               )}
             </div>
-            <div style={{maxWidth: '22rem'}}>
-              <label className={styles.label}>Precio por participante adicional (Bs.)</label>
-              <input type="number" min="0" name="costoParticipanteExtra" value={formData.costoParticipanteExtra} onChange={handleChange} className={styles.input} />
+            <div style={{maxWidth: '22rem'}} data-campo="costoParticipanteExtra">
+              <label className={styles.label}>Precio por participante adicional (Bs.) *</label>
+              <input required type="number" step={1} min={LIM.costoExtra.min} max={LIM.costoExtra.max} name="costoParticipanteExtra" value={formData.costoParticipanteExtra} onChange={handleChange} className={styles.input} style={errStyle('costoParticipanteExtra')} />
+              <ErrorTexto campo="costoParticipanteExtra" />
               <span style={{display: 'block', marginTop: '0.35rem', color: '#6b7280', fontSize: '0.75rem'}}>
                 Se aplica cuando una empresa ya inscrita solicita cupos por encima de las credenciales incluidas en su paquete.
               </span>
@@ -738,7 +808,7 @@ export default function ConfiguracionDeEventoPage() {
         </div>
 
         {/* Configuración de QR */}
-        <div className={styles.formSection}>
+        <div className={styles.formSection} data-campo="reglasQR" style={errores.reglasQR ? { outline: '2px solid #dc2626' } : undefined}>
           <div className={styles.qrContainer}>
             <div className={styles.sectionHeader} style={{marginBottom: 0}}>
               <QrCode className={styles.icon} />
@@ -758,6 +828,7 @@ export default function ConfiguracionDeEventoPage() {
               Un QR por cantidad de cupos adicionales. Genera el QR bancario por el monto exacto que se indica y súbelo aquí; el precio se calcula solo con el precio por participante adicional de arriba.
             </p>
           )}
+          <ErrorTexto campo="reglasQR" />
           <div className={styles.tableContainer}>
             <table className={styles.table}>
               <thead>
@@ -775,7 +846,7 @@ export default function ConfiguracionDeEventoPage() {
                   return (
                   <tr key={index} style={{opacity: qrHabilitado ? 1 : 0.5}}>
                     <td className={styles.td}>
-                      <input type="number" min="1" disabled={!qrHabilitado} value={cupos}
+                      <input type="number" min={LIM.cuposQR.min} max={LIM.cuposQR.max} step={1} disabled={!qrHabilitado} value={cupos}
                         onChange={(e) => {
                           const v = Number(e.target.value) || 1;
                           handleQRChange(index, 'rangoDesde', v);

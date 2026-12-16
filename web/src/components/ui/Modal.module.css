@@ -85,6 +85,10 @@
   color: #6b7280;
   margin: 0 0 1.5rem;
   line-height: 1.6;
+  /* Respeta saltos de línea (listas de errores) y no desborda la pantalla. */
+  white-space: pre-line;
+  max-height: 50vh;
+  overflow-y: auto;
 }
 
 /* ─── Buttons ─── */
