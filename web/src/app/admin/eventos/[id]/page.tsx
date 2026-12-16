@@ -6,6 +6,7 @@ import { useRouter, useParams } from 'next/navigation';
 import styles from './ConfiguracionEvento.module.css';
 import Modal, { useModal } from '@/components/ui/Modal';
 import TelefonoInput from "@/components/TelefonoInput";
+import EjesInput from "@/components/admin/EjesInput";
 import { validarEvento, LIMITES_EVENTO as LIM, type ErrorCampo } from "@/lib/validarEvento";
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3334";
 
@@ -696,9 +697,9 @@ export default function ConfiguracionDeEventoPage() {
           </div>
 
           <div style={{marginTop: '1rem'}} data-campo="pilaresEvento">
-            <label className={styles.label}>Ejes del evento (uno por línea, máx. {LIM.pilares.maxLineas})</label>
-            <textarea name="pilaresEvento" maxLength={LIM.pilares.maxTotal} value={formData.pilaresEvento} onChange={handleChange} className={styles.input + " " + styles.textarea} placeholder={"Articulación Estratégica\nInternacionalización\nOportunidades de Negocio"} style={{height: '100px', ...errStyle('pilaresEvento')}} />
-            <Contador valor={formData.pilaresEvento} max={LIM.pilares.maxTotal} />
+            <label className={styles.label}>Ejes del evento</label>
+            <EjesInput value={formData.pilaresEvento} conError={!!errores.pilaresEvento}
+              onChange={(v) => { limpiarError('pilaresEvento'); setFormData(prev => ({ ...prev, pilaresEvento: v })); }} />
             <ErrorTexto campo="pilaresEvento" />
           </div>
         </div>

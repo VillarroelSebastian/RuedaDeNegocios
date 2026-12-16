@@ -8,7 +8,7 @@ import * as nodemailer from 'nodemailer';
 import * as QRCode from 'qrcode';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomBytes, createHmac } from 'node:crypto';
+import { randomBytes, createHmac, randomInt, createHash } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import { MensajeriaService } from './mensajeria/mensajeria.service.js';
 
@@ -1693,6 +1693,8 @@ export class AppController implements OnModuleInit {
         interesesBusqueda: body.empresa.interesesBusqueda || null,
         estaActivo: 1,
     };
+    // La foto/logo ya guardada de una empresa que vuelve a inscribirse se conserva.
+    delete (datosEmpresaRegistro as any).urlFotoPerfil;
     const empresa = empresaExistente
       ? await tx.empresa.update({
           where: { id: empresaExistente.id },
@@ -1876,6 +1878,237 @@ export class AppController implements OnModuleInit {
       participantesOmitidos,
       totalPagado: monto,
     };
+  }
+
+  // ─── REINSCRIPCIÓN: "¿Ya fuiste parte de una edición anterior?" ─────────────
+  // 1) codigo: busca el correo en ediciones anteriores y envía un código.
+  // 2) verificar: con el código correcto devuelve los datos de la última
+  //    participación y un pase temporal (JWT con secreto propio, 60 min).
+  // 3) reinscripcion: con el pase, el paquete nuevo, las personas y el
+  //    comprobante crea la inscripción usando el mismo registro público (los
+  //    datos de la empresa se toman de la base, no del cliente).
+  // Los códigos viven en memoria (un solo proceso): vencen en 10 min, admiten
+  // 5 intentos y hay 60 s de espera entre envíos. Además aplica RateLimitGuard.
+  private readonly codigosReinscripcion = new Map<string, { hash: string; expira: number; intentos: number; enviado: number }>();
+  private secretoReinscripcion() { return `${process.env.JWT_SECRET || 'development-only-change-me'}:reinscripcion`; }
+  private hashCodigo(correo: string, codigo: string) {
+    return createHash('sha256').update(`${correo}|${codigo}|${this.secretoReinscripcion()}`).digest('hex');
+  }
+
+  private async eventoConInscripcionAbierta() {
+    const evento = await this.getPrincipalEvento();
+    if (!evento) throw new BadRequestException('No hay un evento activo en este momento.');
+    const ahora = new Date();
+    if (evento.fechaInicioSolicitudes && ahora < new Date(evento.fechaInicioSolicitudes))
+      throw new BadRequestException(`Las inscripciones abren el ${new Date(evento.fechaInicioSolicitudes).toLocaleString('es-BO', { timeZone: EVENT_TIME_ZONE })}`);
+    if (evento.fechaFinSolicitudes && ahora > new Date(evento.fechaFinSolicitudes))
+      throw new BadRequestException(`El período de inscripción cerró el ${new Date(evento.fechaFinSolicitudes).toLocaleString('es-BO', { timeZone: EVENT_TIME_ZONE })}`);
+    return evento;
+  }
+
+  // Última participación (empresa o foro) asociada al correo en otro evento.
+  private async participacionAnterior(correo: string, eventoId: number) {
+    const filtroEe = { evento_id: { not: eventoId }, estaActivo: 1, estadoVerificacionPago: { not: 'RECHAZADO' } } as const;
+    const [porPersona, porEmpresa] = await Promise.all([
+      this.prisma.empresaevento.findMany({
+        where: { ...filtroEe, empresa: { estaActivo: 1 }, empresa_usuario: { some: { usuario: { correo: { equals: correo, mode: 'insensitive' } } } } },
+        select: { id: true, empresa_id: true, evento: { select: { fechaInicioEvento: true } } },
+      }),
+      this.prisma.empresaevento.findMany({
+        where: { ...filtroEe, empresa: { estaActivo: 1, correoCorporativo: { equals: correo, mode: 'insensitive' } } },
+        select: { id: true, empresa_id: true, evento: { select: { fechaInicioEvento: true } } },
+      }),
+    ]);
+    const candidatos = [...porPersona, ...porEmpresa].sort((a, b) =>
+      new Date(b.evento.fechaInicioEvento).getTime() - new Date(a.evento.fechaInicioEvento).getTime() || b.id - a.id);
+    if (!candidatos.length) return null;
+    const ee = await this.prisma.empresaevento.findUnique({
+      where: { id: candidatos[0].id },
+      include: {
+        evento: { select: { nombre: true, edicion: true } },
+        paquete: { select: { tipoPaquete: true } },
+        empresa: { include: { ciudad: { include: { pais: true } } } },
+        empresa_usuario: {
+          where: { estaActivo: 1 },
+          orderBy: [{ esResponsable: 'desc' }, { id: 'asc' }],
+          include: { usuario: { select: { correo: true, nombres: true, apellidoPaterno: true, apellidoMaterno: true, telefono: true, rolEvento: true } } },
+        },
+      },
+    });
+    if (!ee) return null;
+    const esForo = ee.paquete?.tipoPaquete === 'FORO' || ee.empresa.rubro === 'Foro'
+      || ee.empresa_usuario.some((eu) => eu.usuario.rolEvento === 'FORO');
+    return { ee, tipo: esForo ? 'FORO' as const : 'EMPRESA' as const };
+  }
+
+  private async yaInscritoEnEvento(correo: string, empresaId: number, tipo: 'EMPRESA' | 'FORO', eventoId: number) {
+    const persona = await this.prisma.empresa_usuario.findFirst({
+      where: { estaActivo: 1, usuario: { correo: { equals: correo, mode: 'insensitive' } }, empresaevento: { evento_id: eventoId, estaActivo: 1 } },
+      select: { id: true },
+    });
+    if (persona) return true;
+    if (tipo === 'FORO') return false;
+    const empresa = await this.prisma.empresaevento.findFirst({ where: { empresa_id: empresaId, evento_id: eventoId, estaActivo: 1 }, select: { id: true } });
+    return Boolean(empresa);
+  }
+
+  @Post('public/reinscripcion/codigo')
+  async reinscripcionCodigo(@Body() body: { correo?: string }) {
+    const correo = normalizarCorreo(body?.correo);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo) || correo.length > 105)
+      throw new BadRequestException('Escribe un correo válido.');
+    const evento = await this.eventoConInscripcionAbierta();
+    const anterior = await this.participacionAnterior(correo, evento.id);
+    if (!anterior)
+      throw new BadRequestException('No encontramos participaciones en ediciones anteriores con ese correo. Usa el correo con el que te inscribiste antes, o regístrate como nuevo participante.');
+    if (await this.yaInscritoEnEvento(correo, anterior.ee.empresa_id, anterior.tipo, evento.id))
+      throw new BadRequestException(anterior.tipo === 'FORO'
+        ? 'Ya estás inscrito en esta edición. Inicia sesión o revisa el estado de tu inscripción en tu correo.'
+        : `"${anterior.ee.empresa.nombre}" ya está inscrita en esta edición. Inicia sesión o revisa el estado de la inscripción en tu correo.`);
+
+    const previo = this.codigosReinscripcion.get(correo);
+    if (previo && Date.now() - previo.enviado < 60_000)
+      throw new BadRequestException(`Espera ${Math.ceil((60_000 - (Date.now() - previo.enviado)) / 1000)} segundos para pedir otro código.`);
+    const codigo = String(randomInt(100000, 1000000));
+    try {
+      await createMailTransporter().sendMail({
+        from: process.env.MAIL_FROM,
+        to: correo,
+        subject: `Tu código para inscribirte en ${evento.nombre ?? 'la Rueda de Negocios'}`,
+        attachments: EMAIL_LOGO_ATTACHMENTS,
+        html: `${EMAIL_LOGO_HTML}
+          <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px;background:#f9fafb;border-radius:12px">
+            <h2 style="color:#449D3A;margin-bottom:8px">¡Qué bueno tenerte de vuelta!</h2>
+            <p style="color:#374151;margin-bottom:24px">Usa este código para inscribirte en <strong>${evento.nombre ?? 'la nueva edición'}</strong> con los datos de tu participación anterior.</p>
+            <div style="background:#fff;border:2px solid #449D3A;border-radius:12px;padding:24px;text-align:center;margin-bottom:24px">
+              <span style="font-size:36px;font-weight:700;color:#449D3A;letter-spacing:8px">${codigo}</span>
+              <p style="color:#9ca3af;font-size:12px;margin:12px 0 0">Válido por <strong>10 minutos</strong></p>
+            </div>
+            <p style="color:#9ca3af;font-size:12px">Si no lo solicitaste, ignora este correo.</p>
+          </div>`,
+      });
+    } catch {
+      throw new BadRequestException('No se pudo enviar el código a tu correo. Intenta de nuevo en unos minutos.');
+    }
+    this.codigosReinscripcion.set(correo, { hash: this.hashCodigo(correo, codigo), expira: Date.now() + 10 * 60_000, intentos: 0, enviado: Date.now() });
+    return { ok: true, tipo: anterior.tipo };
+  }
+
+  @Post('public/reinscripcion/verificar')
+  async reinscripcionVerificar(@Body() body: { correo?: string; codigo?: string }) {
+    const correo = normalizarCorreo(body?.correo);
+    const codigo = String(body?.codigo ?? '').replace(/\D/g, '');
+    const registro = this.codigosReinscripcion.get(correo);
+    if (!registro || Date.now() > registro.expira) {
+      this.codigosReinscripcion.delete(correo);
+      throw new BadRequestException('El código venció o no existe. Pide uno nuevo.');
+    }
+    if (registro.intentos >= 5) {
+      this.codigosReinscripcion.delete(correo);
+      throw new BadRequestException('Demasiados intentos con este código. Pide uno nuevo.');
+    }
+    if (codigo.length !== 6 || this.hashCodigo(correo, codigo) !== registro.hash) {
+      registro.intentos += 1;
+      throw new BadRequestException(`Código incorrecto. Te quedan ${5 - registro.intentos} intento(s).`);
+    }
+    this.codigosReinscripcion.delete(correo);
+
+    const evento = await this.eventoConInscripcionAbierta();
+    const anterior = await this.participacionAnterior(correo, evento.id);
+    if (!anterior) throw new BadRequestException('Ya no encontramos tu participación anterior.');
+    const { ee, tipo } = anterior;
+    const token = await this.jwt.signAsync(
+      { proposito: 'reinscripcion', correo, empresaId: ee.empresa_id, eeAnteriorId: ee.id, tipo },
+      { secret: this.secretoReinscripcion(), expiresIn: '60m' },
+    );
+    const personas = ee.empresa_usuario.map((eu) => ({
+      nombres: eu.nombresEvento || eu.usuario.nombres || '',
+      apellidoPaterno: eu.apellidoPaternoEvento || eu.usuario.apellidoPaterno || '',
+      apellidoMaterno: (eu.apellidoMaternoEvento ?? eu.usuario.apellidoMaterno) || '',
+      cargo: eu.cargo || '',
+      correo: eu.usuario.correo,
+      telefono: eu.telefonoEvento || eu.usuario.telefono || '',
+      esResponsable: eu.esResponsable === 1,
+    }));
+    const empresa = ee.empresa;
+    return {
+      token,
+      tipo,
+      edicionAnterior: { nombre: ee.evento.nombre, edicion: ee.evento.edicion },
+      empresa: {
+        nombre: empresa.nombre, rubro: empresa.rubro, codigo: empresa.codigo ?? null,
+        correoCorporativo: empresa.correoCorporativo, telefonoWhatsapp: empresa.telefonoWhatsapp,
+        sitioWeb: empresa.sitioWeb, descripcion: empresa.descripcion, urlFotoPerfil: empresa.urlFotoPerfil || null,
+        ciudad: empresa.ciudad?.nombre ?? null, pais: empresa.ciudad?.pais?.nombre ?? null,
+      },
+      // Foro: una sola persona (la del correo verificado o, si no, la primera).
+      participantes: tipo === 'FORO'
+        ? [personas.find((p) => normalizarCorreo(p.correo) === correo) ?? personas[0]].filter(Boolean)
+        : personas,
+    };
+  }
+
+  @Post('public/reinscripcion')
+  async reinscripcionEnviar(@Body() body: any) {
+    let pase: { proposito: string; correo: string; empresaId: number; tipo: 'EMPRESA' | 'FORO' };
+    try {
+      pase = await this.jwt.verifyAsync(String(body?.token ?? ''), { secret: this.secretoReinscripcion() });
+    } catch {
+      throw new BadRequestException('Tu verificación venció. Vuelve a pedir el código para continuar.');
+    }
+    if (pase?.proposito !== 'reinscripcion' || pase.tipo !== 'EMPRESA')
+      throw new BadRequestException('Verificación no válida para inscribir una empresa.');
+    const evento = await this.eventoConInscripcionAbierta();
+
+    const paquete = await this.prisma.paquete.findFirst({
+      where: { id: Number(body?.paquete_id) || 0, evento_id: evento.id, estaActivo: 1, tipoPaquete: { not: 'FORO' } },
+      select: { id: true, credencialesIncluidas: true },
+    });
+    if (!paquete) throw new BadRequestException('Elige un paquete de inscripción disponible de esta edición.');
+
+    const urlComprobante = String(body?.comprobante?.urlComprobante ?? '').trim();
+    if (!urlComprobante || urlComprobante.length > 505)
+      throw new BadRequestException('Sube el comprobante de pago del paquete elegido.');
+
+    const entrada = Array.isArray(body?.participantes) ? body.participantes : [];
+    if (entrada.length < 1) throw new BadRequestException('Registra al menos al encargado de la empresa.');
+    if (entrada.length > paquete.credencialesIncluidas)
+      throw new BadRequestException(`El paquete elegido incluye ${paquete.credencialesIncluidas} credencial(es); registraste ${entrada.length} personas.`);
+    if (entrada.filter((p: any) => p?.esResponsable).length !== 1)
+      throw new BadRequestException('Marca exactamente a una persona como encargada de la empresa.');
+    const NOMBRE = /^[a-zA-ZÀ-ÿñÑ' .-]{2,105}$/;
+    const participantes = entrada.map((p: any, i: number) => {
+      const nombres = String(p?.nombres ?? '').replace(/\s+/g, ' ').trim();
+      const apellidoPaterno = String(p?.apellidoPaterno ?? '').replace(/\s+/g, ' ').trim();
+      const apellidoMaterno = String(p?.apellidoMaterno ?? '').replace(/\s+/g, ' ').trim();
+      const cargo = String(p?.cargo ?? '').replace(/\s+/g, ' ').trim();
+      if (!NOMBRE.test(nombres)) throw new BadRequestException(`Revisa los nombres de la persona ${i + 1} (solo letras, 2 a 105 caracteres).`);
+      if (!NOMBRE.test(apellidoPaterno) || apellidoPaterno.length > 65) throw new BadRequestException(`Revisa el apellido paterno de la persona ${i + 1}.`);
+      if (apellidoMaterno && (!NOMBRE.test(apellidoMaterno) || apellidoMaterno.length > 65)) throw new BadRequestException(`Revisa el apellido materno de la persona ${i + 1}.`);
+      if (cargo.length < 2 || cargo.length > 100) throw new BadRequestException(`Escribe el cargo de la persona ${i + 1}.`);
+      return { nombres, apellidoPaterno, apellidoMaterno: apellidoMaterno || null, cargo,
+        correo: normalizarCorreo(p?.correo), telefono: String(p?.telefono ?? '').trim(), esResponsable: Boolean(p?.esResponsable) };
+    });
+
+    const empresa = await this.prisma.empresa.findFirst({
+      where: { id: pase.empresaId, estaActivo: 1 },
+      include: { ciudad: { include: { pais: true } } },
+    });
+    if (!empresa) throw new BadRequestException('La empresa de tu participación anterior ya no está disponible.');
+
+    // Mismo registro público: valida duplicados, teléfonos, período, crea la
+    // inscripción pendiente, el comprobante y envía el correo de seguimiento.
+    return this.registroPublico({
+      empresa: {
+        nombre: empresa.nombre, rubro: empresa.rubro, sitioWeb: empresa.sitioWeb, descripcion: empresa.descripcion,
+        telefonoWhatsapp: empresa.telefonoWhatsapp, correoCorporativo: empresa.correoCorporativo,
+        oferta: empresa.oferta, demanda: empresa.demanda, interesesBusqueda: empresa.interesesBusqueda,
+        paisNombre: empresa.ciudad?.pais?.nombre ?? 'Bolivia', ciudadNombre: empresa.ciudad?.nombre ?? 'Trinidad',
+      },
+      participacion: { paquete_id: paquete.id },
+      participantes,
+      comprobante: { urlComprobante },
+    });
   }
 
   @Get('public/actividades')

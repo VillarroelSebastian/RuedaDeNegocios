@@ -243,6 +243,15 @@ export default function LoginScreen({ navigation }: any) {
               <Text style={s.btnSecondaryText}>Registrar mi empresa</Text>
             </TouchableOpacity>
 
+            <TouchableOpacity
+              style={[s.btnSecondary, { backgroundColor: '#f3faf1', borderColor: '#cfe7c9', height: undefined, paddingVertical: 10 }]}
+              onPress={() => { closeReset(); navigation.navigate('Reinscripcion'); }}
+              activeOpacity={0.85}
+            >
+              <Text style={[s.btnSecondaryText, { color: '#2f7a27', fontWeight: '700' }]}>¿Ya fuiste parte de una edición anterior?</Text>
+              <Text style={{ color: '#4b7f44', fontSize: 11, marginTop: 2 }}>Inscríbete sin volver a llenar los datos</Text>
+            </TouchableOpacity>
+
             <TouchableOpacity onPress={openReset} activeOpacity={0.7} style={{ marginTop: 16, alignSelf: 'center' }}>
               <Text style={{ color: '#449D3A', fontSize: 13, fontWeight: '600' }}>¿Olvidaste tu contraseña?</Text>
             </TouchableOpacity>

@@ -12,6 +12,7 @@ import ArticleDetailScreen from './src/screens/shared/ArticleDetailScreen';
 import PushNotifications from './src/components/PushNotifications';
 import LoginScreen      from './src/screens/auth/LoginScreen';
 import RegistroScreen   from './src/screens/RegistroScreen';
+import ReinscripcionScreen from './src/screens/ReinscripcionScreen';
 import AdminNavigator   from './src/navigation/AdminNavigator';
 import TecnicoNavigator from './src/navigation/TecnicoNavigator';
 import EmpresaNavigator from './src/navigation/EmpresaNavigator';
@@ -195,6 +196,7 @@ export default function App() {
           <Stack.Screen name="NoticiaDetalle" component={ArticleDetailScreen} options={{ headerShown: true, title: 'Publicaci\u00f3n' }} />
           <Stack.Screen name="Login"       component={LoginScreen}      />
           <Stack.Screen name="Registro"    component={RegistroScreen}   />
+          <Stack.Screen name="Reinscripcion" component={ReinscripcionScreen} />
           <Stack.Screen name="AdminRoot"   component={AdminNavigator}   />
           <Stack.Screen name="TecnicoRoot" component={TecnicoNavigator} />
           <Stack.Screen name="EmpresaRoot" component={EmpresaNavigator} />

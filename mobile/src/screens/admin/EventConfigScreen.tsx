@@ -15,6 +15,7 @@ import { API_URL } from '../../utils/userStore';
 import { useModal } from '../../components/AppModal';
 import FechaHoraInput from '../../components/FechaHoraInput';
 import TelefonoInput from '../../components/TelefonoInput';
+import EjesInput from '../../components/EjesInput';
 import { validarEvento, LIMITES_EVENTO as LIM, type ErrorCampo } from '../../utils/validarEvento';
 
 const ROJO = '#dc2626';
@@ -953,10 +954,8 @@ export default function EventConfigScreen({ navigation }: any) {
             className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm h-24 mb-4" style={errStyle('sobreElEvento')} placeholder="Historia detallada..." />
           <Err campo="sobreElEvento" pegado />
 
-          <Text className="text-xs font-bold text-gray-700 mb-2">Ejes del evento (uno por línea, máx. {LIM.pilares.maxLineas})</Text>
-          <TextInput value={formData.pilaresEvento} onChangeText={(t) => handleChange('pilaresEvento', t)} maxLength={LIM.pilares.maxTotal}
-            multiline textAlignVertical="top"
-            className="bg-[#FAFAFA] border border-gray-200 rounded-lg px-4 py-3 text-sm h-24" style={errStyle('pilaresEvento')} placeholder={'Articulación Estratégica\nInternacionalización'} />
+          <Text className="text-xs font-bold text-gray-700 mb-2">Ejes del evento</Text>
+          <EjesInput value={formData.pilaresEvento} conError={!!errores.pilaresEvento} onChange={(v) => handleChange('pilaresEvento', v)} />
           <Err campo="pilaresEvento" />
         </View>
 

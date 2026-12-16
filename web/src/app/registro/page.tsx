@@ -15,6 +15,7 @@ import { dialDePais, validarTelefonoCompleto } from "@/lib/telefono";
 import TelefonoInput from "@/components/TelefonoInput";
 import { RUBROS, RUBROS_CON_OTRO, OTRO } from "@/lib/rubros";
 import ImagenLightbox from "@/components/ui/ImagenLightbox";
+import AvisoInscripcionCerrada, { estadoInscripcion } from "@/components/AvisoInscripcionCerrada";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3334";
 
@@ -475,27 +476,7 @@ function RegistroEmpresaPage({ tipo = "empresa" }: { tipo?: "empresa" | "foro" }
     );
   }
 
-  const ahoraRegistro = new Date();
-  const registroAunNoAbre = Boolean(evento?.fechaInicioSolicitudes && ahoraRegistro < new Date(evento.fechaInicioSolicitudes));
-  const registroCerrado = Boolean(evento?.fechaFinSolicitudes && ahoraRegistro > new Date(evento.fechaFinSolicitudes));
-  if (registroAunNoAbre || registroCerrado) {
-    const limite = new Date(registroAunNoAbre ? evento.fechaInicioSolicitudes : evento.fechaFinSolicitudes)
-      .toLocaleString('es-BO', { timeZone: 'America/La_Paz' });
-    return (
-      <div className="min-h-screen bg-[#F9FAFB] flex items-center justify-center p-4">
-        <div className="w-full max-w-xl rounded-2xl border border-amber-300 bg-white p-8 text-center shadow-lg">
-          <AlertCircle className="mx-auto h-12 w-12 text-amber-500" />
-          <h1 className="mt-4 text-2xl font-extrabold text-gray-900">
-            {registroAunNoAbre ? 'Las inscripciones aún no están abiertas' : 'El período de inscripción terminó'}
-          </h1>
-          <p className="mt-3 text-gray-600">
-            {registroAunNoAbre ? `Podrás registrarte a partir del ${limite}.` : `El plazo para registrarse finalizó el ${limite}.`}
-          </p>
-          <Link href="/" className="mt-6 inline-flex rounded-xl bg-[#449D3A] px-5 py-3 font-bold text-white hover:bg-[#367d2e]">Volver al inicio</Link>
-        </div>
-      </div>
-    );
-  }
+  if (!estadoInscripcion(evento).abierta) return <AvisoInscripcionCerrada evento={evento} />;
 
   // "Otro" abre un campo de texto: la lista fija no cubre todos los países.
   // Si el país es "Otro", la ciudad también se escribe (no hay lista que ofrecer).
@@ -1159,15 +1140,24 @@ function RegistroForoPage({ onVolver }: { onVolver: () => void }) {
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [enviado, setEnviado] = useState(false);
+  const [evento, setEvento] = useState<any>(null);
+  const [cargando, setCargando] = useState(true);
   const [modal, setModal] = useState<{ open: boolean; type: string; title: string; message: string }>({
     open: false, type: "error", title: "", message: "",
   });
   const showModal = (type: string, title: string, message: string) => setModal({ open: true, type, title, message });
 
   useEffect(() => {
-    fetch(`${API}/public/paquetes?tipo=FORO`).then((r) => (r.ok ? r.json() : []))
-      .then((lista) => { if (Array.isArray(lista) && lista.length) setPaquete(lista[0]); })
-      .catch(() => {});
+    // También se carga el evento: si la inscripción está cerrada se avisa
+    // de entrada, igual que en el registro de empresa (antes el formulario
+    // se podía llenar entero y fallaba recién al enviar).
+    Promise.all([
+      fetch(`${API}/public/evento`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${API}/public/paquetes?tipo=FORO`).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+    ]).then(([ev, lista]) => {
+      if (ev?.id) setEvento(ev);
+      if (Array.isArray(lista) && lista.length) setPaquete(lista[0]);
+    }).finally(() => setCargando(false));
   }, []);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1224,6 +1214,15 @@ function RegistroForoPage({ onVolver }: { onVolver: () => void }) {
       setSubmitting(false);
     }
   };
+
+  if (cargando) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="w-10 h-10 border-4 border-[#449D3A] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+  if (!estadoInscripcion(evento).abierta) return <AvisoInscripcionCerrada evento={evento} quien="al foro" />;
 
   if (enviado) {
     return (
@@ -1389,6 +1388,11 @@ function SelectorTipoRegistro({ onElegir }: { onElegir: (tipo: "empresa" | "foro
           <p className="text-sm text-gray-500">Inscripción individual: comunicados, cronograma en vivo, galería del evento y tu credencial de acceso.</p>
         </button>
       </div>
+      <Link href="/reinscripcion"
+        className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 rounded-2xl border border-[#cfe7c9] bg-[#f3faf1] px-4 py-4 text-sm text-[#2f7a27] hover:bg-[#e8f5e4]">
+        <span className="font-bold">¿Ya fuiste parte de una edición anterior?</span>
+        <span className="text-xs">Inscríbete sin volver a llenar los datos →</span>
+      </Link>
       <div className="mt-8 text-center">
         <Link href="/auth/login" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-500 hover:text-[#449D3A]">
           <ChevronLeft className="w-4 h-4" /> Volver a iniciar sesión

@@ -11,6 +11,7 @@ const PUBLIC_ROUTES = new Set([
   'GET /public/actividades', 'GET /public/paquetes', 'GET /public/galeria',
   'POST /public/registro-foro', 'GET /public/cronograma-vivo', 'GET /evento-principal',
   'GET /public/seguimiento', 'POST /public/seguimiento/comprobante', 'POST /public/imagenes/upload',
+  'POST /public/reinscripcion', 'POST /public/reinscripcion/codigo', 'POST /public/reinscripcion/verificar',
 ]);
 
 @Injectable()

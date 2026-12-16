@@ -866,13 +866,31 @@ export class ExtrasController implements OnModuleInit {
     const hash = await bcrypt.hash(pwd, 10);
     const nombreEmpresa = (datos.institucionNombre?.trim() || `${nombres} ${apellidoPaterno}`).slice(0, 55);
 
+    // El correo corporativo es único entre empresas activas. Quien ya estuvo en
+    // el foro de una edición anterior tiene su "empresa" de foro con ese correo:
+    // se reutiliza (antes se intentaba crear otra y fallaba con error 500). Si
+    // el correo es de una empresa real, se pide otro correo personal.
+    const empresaMismoCorreo = await this.prisma.empresa.findFirst({
+      where: { estaActivo: 1, correoCorporativo: { equals: correo, mode: 'insensitive' } },
+      select: { id: true, rubro: true, nombre: true },
+    });
+    if (empresaMismoCorreo && empresaMismoCorreo.rubro !== 'Foro')
+      throw new BadRequestException(`El correo ${correo} ya está registrado como correo de la empresa "${empresaMismoCorreo.nombre}". Usa tu correo personal para inscribirte en el foro.`);
+
     const creado = await this.prisma.$transaction(async (tx) => {
-      const empresa = await tx.empresa.create({
-        data: {
-          ciudad_id: ciudad.id, nombre: nombreEmpresa, rubro: 'Foro', telefonoWhatsapp: telefono,
-          correoCorporativo: correo, estaActivo: 1,
-        },
-      });
+      const empresa = empresaMismoCorreo
+        ? await tx.empresa.update({
+            where: { id: empresaMismoCorreo.id },
+            data: { nombre: nombreEmpresa, telefonoWhatsapp: telefono, creado_modificado_fecha: new Date() },
+          })
+        : await tx.empresa.create({
+            data: {
+              ciudad_id: ciudad.id, nombre: nombreEmpresa, rubro: 'Foro', telefonoWhatsapp: telefono,
+              correoCorporativo: correo, estaActivo: 1,
+            },
+          });
+      const yaEnEvento = await tx.empresaevento.findFirst({ where: { empresa_id: empresa.id, evento_id: eventoId, estaActivo: 1 }, select: { id: true } });
+      if (yaEnEvento) throw new BadRequestException('Este correo ya está inscrito en el evento actual.');
       const ee = await tx.empresaevento.create({
         data: {
           empresa_id: empresa.id, evento_id: eventoId, paquete_id: datos.paqueteId ?? null,

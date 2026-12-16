@@ -13,6 +13,7 @@ import { API_URL } from '../utils/userStore';
 import { LIMITES, correoValido, validarNombreEmpresa, limpiarEspacios, validarNombrePersona, sinEspacios, soloNombre, textoLibre, REGEX_TEXTO_LIBRE } from '../utils/validaciones';
 import { dialDePais, validarTelefonoCompleto } from '../utils/telefono';
 import TelefonoInput from '../components/TelefonoInput';
+import AvisoInscripcionCerrada, { estadoInscripcion } from '../components/AvisoInscripcionCerrada';
 import { Building2, User, Check, FileText, ChevronLeft, CheckCircle2, XCircle, AlertTriangle, HelpCircle, Map as MapIcon, QrCode, Paperclip } from 'lucide-react-native';
 
 // Filtro al escribir según el campo de un participante: nombres sin dígitos ni
@@ -460,23 +461,7 @@ function RegistroEmpresaScreen({ navigation, tipo = 'empresa' }: any) {
     );
   }
 
-  const ahoraRegistro = new Date();
-  const registroAunNoAbre = Boolean(evento?.fechaInicioSolicitudes && ahoraRegistro < new Date(evento.fechaInicioSolicitudes));
-  const registroCerrado = Boolean(evento?.fechaFinSolicitudes && ahoraRegistro > new Date(evento.fechaFinSolicitudes));
-  if (registroAunNoAbre || registroCerrado) {
-    const valorFecha = registroAunNoAbre ? evento?.fechaInicioSolicitudes : evento?.fechaFinSolicitudes;
-    const fecha = new Date(valorFecha as string).toLocaleString('es-BO', { timeZone: 'America/La_Paz' });
-    return <SafeAreaView style={{ flex: 1, backgroundColor: '#f9fafb', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-      <View style={{ width: '100%', maxWidth: 480, backgroundColor: '#fff', borderWidth: 1, borderColor: '#f59e0b', borderRadius: 18, padding: 24 }}>
-        <Text style={{ fontSize: 22, fontWeight: '800', color: '#92400e', textAlign: 'center' }}>
-          {registroAunNoAbre ? 'Las inscripciones aún no están abiertas' : 'El período de inscripción terminó'}
-        </Text>
-        <Text style={{ marginTop: 12, fontSize: 15, color: '#78350f', textAlign: 'center', lineHeight: 22 }}>
-          {registroAunNoAbre ? `Podrás registrarte a partir del ${fecha}.` : `El plazo para registrarse finalizó el ${fecha}.`}
-        </Text>
-      </View>
-    </SafeAreaView>;
-  }
+  if (!estadoInscripcion(evento).abierta) return <AvisoInscripcionCerrada evento={evento} onVolver={() => navigation.goBack()} />;
 
   const paisList = [...Object.keys(SOUTH_AMERICA), OTRO];
   const paisEsOtro = pais === OTRO;
@@ -933,6 +918,8 @@ function RegistroForoScreen({ navigation }: any) {
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [enviado, setEnviado] = useState(false);
+  const [evento, setEvento] = useState<any>(null);
+  const [cargando, setCargando] = useState(true);
   const [modal, setModal] = useState<{ visible: boolean; type: ModalType; title: string; message: string }>({
     visible: false, type: 'error', title: '', message: '',
   });
@@ -940,9 +927,15 @@ function RegistroForoScreen({ navigation }: any) {
   const closeModal = () => setModal((m) => ({ ...m, visible: false }));
 
   useEffect(() => {
-    fetch(`${API_URL}/public/paquetes?tipo=FORO`).then((r) => (r.ok ? r.json() : []))
-      .then((lista) => { if (Array.isArray(lista) && lista.length) setPaquete(lista[0]); })
-      .catch(() => {});
+    // También se carga el evento: si la inscripción está cerrada se avisa de
+    // entrada, igual que en el registro de empresa.
+    Promise.all([
+      fetch(`${API_URL}/public/evento`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${API_URL}/public/paquetes?tipo=FORO`).then((r) => (r.ok ? r.json() : [])).catch(() => []),
+    ]).then(([ev, lista]) => {
+      if (ev?.id) setEvento(ev);
+      if (Array.isArray(lista) && lista.length) setPaquete(lista[0]);
+    }).finally(() => setCargando(false));
   }, []);
 
   const pickComprobante = async () => {
@@ -1006,6 +999,15 @@ function RegistroForoScreen({ navigation }: any) {
       setSubmitting(false);
     }
   };
+
+  if (cargando) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#f9fafb', alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator size="large" color="#449D3A" />
+      </SafeAreaView>
+    );
+  }
+  if (!estadoInscripcion(evento).abierta) return <AvisoInscripcionCerrada evento={evento} quien="al foro" onVolver={() => navigation.goBack()} />;
 
   if (enviado) {
     return (
@@ -1118,7 +1120,7 @@ function RegistroForoScreen({ navigation }: any) {
 }
 
 // ─── Selector inicial ──────────────────────────────────────────────────────────
-function SelectorTipoRegistro({ onElegir, onLogin }: { onElegir: (tipo: 'empresa' | 'foro') => void; onLogin: () => void }) {
+function SelectorTipoRegistro({ onElegir, onLogin, onReinscripcion }: { onElegir: (tipo: 'empresa' | 'foro') => void; onLogin: () => void; onReinscripcion: () => void }) {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: '#fff' }}>
       <StatusBar style="dark" />
@@ -1149,6 +1151,11 @@ function SelectorTipoRegistro({ onElegir, onLogin }: { onElegir: (tipo: 'empresa
             Inscripción individual: comunicados, cronograma en vivo, galería del evento y tu credencial de acceso.
           </Text>
         </TouchableOpacity>
+        <TouchableOpacity onPress={onReinscripcion} activeOpacity={0.85}
+          style={{ marginTop: 14, borderWidth: 1, borderColor: '#cfe7c9', backgroundColor: '#f3faf1', borderRadius: 16, padding: 14, alignItems: 'center' }}>
+          <Text style={{ fontSize: 14, fontWeight: '800', color: '#2f7a27' }}>¿Ya fuiste parte de una edición anterior?</Text>
+          <Text style={{ fontSize: 12, color: '#4b7f44', marginTop: 2 }}>Inscríbete sin volver a llenar los datos →</Text>
+        </TouchableOpacity>
         <TouchableOpacity onPress={onLogin} style={{ marginTop: 26, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 8, paddingHorizontal: 12 }}>
           <ChevronLeft size={16} color="#6b7280" />
           <Text style={{ fontSize: 14, fontWeight: '700', color: '#6b7280' }}>Volver a iniciar sesión</Text>
@@ -1162,5 +1169,5 @@ export default function RegistroScreen({ navigation }: any) {
   const [tipo, setTipo] = useState<'empresa' | 'foro' | null>(null);
   if (tipo === 'empresa') return <RegistroEmpresaScreen navigation={navigation} />;
   if (tipo === 'foro') return <RegistroForoScreen navigation={{ ...navigation, goBack: () => setTipo(null) }} />;
-  return <SelectorTipoRegistro onElegir={setTipo} onLogin={() => navigation.replace('Login')} />;
+  return <SelectorTipoRegistro onElegir={setTipo} onLogin={() => navigation.replace('Login')} onReinscripcion={() => navigation.replace('Reinscripcion')} />;
 }
